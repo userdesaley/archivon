@@ -29,7 +29,7 @@ The first run creates `.dev-data/` with the settings file and the logs. Git igno
 
 | Command, in `server/` | Does |
 |---|---|
-| `npm test` | Runs all tests |
+| `npm test` | Runs all tests, in about half a minute. Use PowerShell or Command Prompt: some terminals block Ctrl+C, and one check is then skipped |
 | `npm run lint` | Looks for mistakes in the code |
 | `npm run check-clean` | Looks for passwords, real addresses and other things that must not be published |
 

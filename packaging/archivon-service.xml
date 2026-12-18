@@ -1,0 +1,19 @@
+<!--
+  Template for running Archivon as a Windows service with WinSW (https://github.com/winsw/winsw).
+  Not used or tested yet. The installer will replace the values in {braces}.
+  The stop timeout must stay longer than the three parts need together (45 seconds).
+-->
+<service>
+  <id>archivon</id>
+  <name>Archivon</name>
+  <description>Records camera streams and plays them back</description>
+  <executable>{node}</executable>
+  <arguments>"{app}\server\src\supervisor\main.js" --config "{data}\config\app.json"</arguments>
+  <workingdirectory>{app}\server</workingdirectory>
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>true</delayedAutoStart>
+  <stoptimeout>60 sec</stoptimeout>
+  <onfailure action="restart" delay="10 sec"/>
+  <resetfailure>1 hour</resetfailure>
+  <log mode="none"/>
+</service>
