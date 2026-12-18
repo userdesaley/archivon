@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildArgs } from '../src/recorder/ffmpeg.js';
-import { parseSources, SourcesError } from '../src/recorder/sources.js';
+import { parseSources } from '../src/recorder/sources.js';
+import { ListError } from '../src/shared/list-file.js';
 import { camera } from './helpers.js';
 
 const read = (list, before) => parseSources(JSON.stringify(list), before);
 const mistakes = (list, before) => {
-  try { read(list, before); } catch (e) { assert.ok(e instanceof SourcesError); return e.lines; }
+  try { read(list, before); } catch (e) { assert.ok(e instanceof ListError); return e.lines; }
   return [];
 };
 const multicast = (over) => camera(5000, { protocol: 'udp-multicast', address: '233.252.0.10', networkCard: '192.0.2.20', ...over });
@@ -26,6 +27,7 @@ const WRONG = {
   address: ['cam.example.com', '192.0.2.999', '192.0.2.10:80', '127.0.0.1?x=1', '-i', '239.1.1.1'], // clean-ok: made-up wrong values
   preset: ['fast'],
   audio: ['yes'],
+  location: ['main', 5],
 };
 for (const [field, values] of Object.entries(WRONG)) {
   test(`a wrong ${field} is named, with its camera`, () => {
@@ -42,7 +44,7 @@ test('other mistakes are named too', () => {
   assert.match(mistakes([multicast({ networkCard: 'eth0' })])[0], /networkCard/);
   assert.match(mistakes([camera(1, { ffmpegArgs: '-f null' })])[0], /ffmpegArgs/);
   assert.match(mistakes({ a: 1 })[0], /must be a list/);
-  assert.throws(() => parseSources('[{'), SourcesError);
+  assert.throws(() => parseSources('[{'), ListError);
 });
 
 test('two cameras can not share an id, a slug, or an address with port', () => {

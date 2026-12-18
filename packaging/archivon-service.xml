@@ -1,7 +1,7 @@
 <!--
   Template for running Archivon as a Windows service with WinSW (https://github.com/winsw/winsw).
   Not used or tested yet. The installer will replace the values in {braces}.
-  The stop timeout must stay longer than the three parts need together (45 seconds).
+  The stop timeout must stay longer than the four parts need together (65 seconds).
 -->
 <service>
   <id>archivon</id>
@@ -12,7 +12,7 @@
   <workingdirectory>{app}\server</workingdirectory>
   <startmode>Automatic</startmode>
   <delayedAutoStart>true</delayedAutoStart>
-  <stoptimeout>60 sec</stoptimeout>
+  <stoptimeout>90 sec</stoptimeout>
   <onfailure action="restart" delay="10 sec"/>
   <resetfailure>1 hour</resetfailure>
   <log mode="none"/>

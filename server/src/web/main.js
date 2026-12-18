@@ -2,18 +2,18 @@ import { runWorker } from '../shared/worker.js';
 import { createApp } from './app.js';
 
 let parts = [];
-let cameras = null;                                              // the last report of the recorder, and when it came
+const reports = {};                                              // the last report of each part, and when it came
 let server;
 
 runWorker({
   name: 'web',
   onStatus: (status) => { parts = status; },
   onEvent(name, data) {
-    if (name === 'cameras') cameras = { ...data, at: Date.now() };
+    if (['cameras', 'indexing', 'storage'].includes(name)) reports[name] = { ...data, at: Date.now() };
   },
   async start({ config, log }) {
     const { host, port, basePath } = config.web;
-    const app = createApp({ basePath, getParts: () => parts, getCameras: () => cameras, log });
+    const app = createApp({ basePath, getParts: () => parts, getReports: () => reports, log });
     try {
       server = await new Promise((resolve, reject) => {
         const s = app.listen(port, host, (e) => (e ? reject(e) : resolve(s)));

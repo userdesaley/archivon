@@ -1,11 +1,13 @@
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import dgram from 'node:dgram';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { MongoClient } from 'mongodb';
+import { findMongod, mongodArgs } from '../../scripts/mongod.mjs';
 
 const MAIN = path.join(import.meta.dirname, '..', 'src', 'supervisor', 'main.js');
 
@@ -76,11 +78,12 @@ export function runArchivon(t, configFile) {
   return app;
 }
 
-export async function startArchivon(t, dir, sources) {
+export async function startArchivon(t, dir, sources, { database, locations } = {}) {
   if (sources) writeFileSync(path.join(dir, 'sources.json'), JSON.stringify(sources));
+  if (locations) writeFileSync(path.join(dir, 'locations.json'), JSON.stringify(locations));
   const port = await freePort();
   const file = path.join(dir, 'app.json');
-  writeFileSync(file, JSON.stringify(settings({ web: { port } })));
+  writeFileSync(file, JSON.stringify({ ...settings({ web: { port } }), ...(database ? { database: { uri: database } } : {}) }));
   const app = runArchivon(t, file);
   app.file = file;
   app.url = `http://127.0.0.1:${port}/`;
@@ -91,7 +94,7 @@ export async function startArchivon(t, dir, sources) {
   app.first = await waitFor(`all parts to run\n${app.err}`, async () => {
     const h = await app.health();
     return h?.status === 'ok' && h;
-  });
+  }, 60_000);
   return app;
 }
 
@@ -177,3 +180,25 @@ export const recordings = (dir) => readdirSync(dir, { recursive: true }).filter(
 /** Stops a process from running, without ending it. */
 export const freeze = (pid) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
   '-File', path.join(import.meta.dirname, 'fixtures', 'freeze.ps1'), '-TargetId', String(pid)], { windowsHide: true });
+
+// --- a database of our own
+
+/** Starts an empty MongoDB. `uri(name)` gives the address of a database in it. */
+export async function startDatabase(t) {
+  const dir = tempDir(t);
+  const port = await freePort();
+  const data = path.join(dir, 'db');
+  mkdirSync(data);
+  const db = { child: null, uri: (name) => `mongodb://127.0.0.1:${port}/${name}` };
+  db.start = async () => {
+    db.child = spawn(findMongod(), mongodArgs(data, port, path.join(dir, 'db.log')), { windowsHide: true, stdio: 'ignore' });
+    db.ended = once(db.child, 'exit');
+    const client = new MongoClient(db.uri('admin'), { serverSelectionTimeoutMS: 30_000 });
+    await client.db().command({ ping: 1 });
+    await client.close();
+  };
+  db.stop = async () => { db.child.kill('SIGKILL'); await db.ended; };
+  cleanup(t, () => db.stop());
+  await db.start();
+  return db;
+}

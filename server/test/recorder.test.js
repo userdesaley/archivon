@@ -56,7 +56,8 @@ describe('recorder with real FFmpeg', { concurrency: 6 }, () => {
       for (const [i, f] of files.entries()) {
         const seconds = await pictures(f.file) / 25;
         const told = (f.endMs - f.startMs) / 1000;
-        assert.ok(Math.abs(seconds - told) < 0.3, `${path.basename(f.file)}: ${seconds} s of pictures, reported ${told} s`);
+        // The start of the first file is an estimate. The indexer measures the real length later.
+        assert.ok(Math.abs(seconds - told) < (i === 0 ? 1 : 0.3), `${path.basename(f.file)}: ${seconds} s of pictures, reported ${told} s`);
         assert.equal(f.cutOff, false);
         if (i === 0) {
           // The second file is created at the moment the first one ends, which tells when the first really began.

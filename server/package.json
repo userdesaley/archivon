@@ -15,12 +15,13 @@
     "start": "node src/supervisor/main.js",
     "dev": "node ../scripts/dev.mjs",
     "fake-cameras": "node ../scripts/fake-cameras.mjs",
-    "test": "node --test --test-timeout=120000 --test-reporter=spec \"test/*.test.js\"",
+    "test": "node --test --test-concurrency=3 --test-timeout=150000 --test-reporter=spec \"test/*.test.js\"",
     "lint": "eslint .",
     "check-clean": "node ../scripts/check-clean.mjs .."
   },
   "dependencies": {
     "express": "5.3.0",
+    "mongodb": "7.10.1",
     "pino": "10.4.0",
     "pino-roll": "4.0.0",
     "zod": "4.6.7"

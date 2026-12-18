@@ -10,6 +10,7 @@ const CSP = [
 ].join('; ');
 
 const OLD_REPORT_MS = 10_000;
+const OLD_STORAGE_MS = 45_000;                                   // checking many files at once can take a while
 
 /** What the recorder said last. When it is silent, nobody knows how the cameras are doing. */
 function camerasNow(report, now) {
@@ -22,7 +23,19 @@ function camerasNow(report, now) {
   };
 }
 
-export function createApp({ basePath, getParts, getCameras = () => null, log }) {
+function storageNow({ indexing, storage }, now) {
+  const fresh = (r) => r !== undefined && now - r.at < OLD_STORAGE_MS;
+  const locations = storage?.locations ?? [];
+  return {
+    current: fresh(indexing) && fresh(storage),
+    problems: [...new Set([...(fresh(indexing) ? indexing.problems : []), ...(fresh(storage) ? storage.problems : [])])],
+    waiting: fresh(indexing) ? indexing.waiting : null,
+    quarantine: fresh(indexing) ? indexing.quarantine : null,
+    locations: fresh(storage) ? locations : locations.map(({ id, name }) => ({ id, name, state: 'unknown', total: null, free: null, perDay: null, daysLeft: null, cleanup: null, missing: 0, unknown: 0, warnings: [] })),
+  };
+}
+
+export function createApp({ basePath, getParts, getReports = () => ({}), log }) {
   const brand = JSON.parse(readFileSync(path.join(BRAND_DIR, 'brand.json'), 'utf8'));
   const app = express();
   app.disable('x-powered-by');
@@ -43,7 +56,7 @@ export function createApp({ basePath, getParts, getCameras = () => null, log }) 
       ...p, nextTryInMs: nextTryAt === null ? null : Math.max(0, nextTryAt - now),
     }));
     const ok = parts.length > 0 && parts.every((p) => p.state === 'running');
-    res.json({ status: ok ? 'ok' : 'degraded', version: VERSION, parts, recording: camerasNow(getCameras(), now) });
+    res.json({ status: ok ? 'ok' : 'degraded', version: VERSION, parts, recording: camerasNow(getReports().cameras, now), storage: storageNow(getReports(), now) });
   });
   site.get('/brand.json', (req, res) => res.json({ name: brand.name }));
   site.get('/logo.svg', (req, res) => res.sendFile(brand.logo, { root: BRAND_DIR }));

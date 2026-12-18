@@ -12,10 +12,12 @@ const entry = (part) => path.join(import.meta.dirname, '..', part, 'main.js');
 const WORKERS = [
   { name: 'recorder', entry: entry('recorder'), stopMs: 20_000 },
   { name: 'indexer', entry: entry('indexer'), stopMs: 20_000 },
+  // A dead server holds up each file operation for about 21 seconds. With more threads the other folders go on.
+  { name: 'mover', entry: entry('mover'), stopMs: 20_000, env: { UV_THREADPOOL_SIZE: '16' } },
   { name: 'web', entry: entry('web'), stopMs: 5_000, wantsStatus: true },
 ];
-// The recorder finishes its open files before the indexer handles the last of them.
-const STOP_ORDER = ['web', 'recorder', 'indexer'];
+// The recorder finishes its open files, the indexer enters them, and the mover ends the copies it began.
+const STOP_ORDER = ['web', 'recorder', 'indexer', 'mover'];
 
 function readConfig() {
   try {

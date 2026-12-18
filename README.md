@@ -2,7 +2,7 @@
 
 Archivon records many camera streams around the clock and plays them back in the browser. It runs on Windows as one service. The interface is in Hebrew and English.
 
-> **Early development.** Archivon records UDP cameras and shows how each one is doing. It can't play recordings yet, and it keeps them in a working folder that nothing empties.
+> **Early development.** Archivon records UDP cameras, enters every file in a database, and moves it to a storage folder. It can't play recordings yet.
 
 ## What it will and will not do
 
@@ -13,7 +13,7 @@ Archivon records many camera streams around the clock and plays them back in the
 
 ## Run it
 
-You need Windows, Node.js 22.13 or later, and FFmpeg in a folder of `PATH`.
+You need Windows, Node.js 22.13 or later, FFmpeg in a folder of `PATH`, and MongoDB 8 installed.
 
 ```
 cd server
@@ -23,7 +23,9 @@ npm run dev
 
 Open http://127.0.0.1:8480. Press Ctrl+C to stop.
 
-The first run creates `.dev-data/` with the settings file, the logs and the recordings. Git ignores that folder. There is no login yet, so Archivon accepts connections from the same computer only.
+The first run creates `.dev-data/` with the settings file, the logs, the recordings and a small database of its own. Git ignores that folder. The development start never uses a MongoDB service that runs on this computer.
+
+There is no login yet, so Archivon accepts connections from the same computer only.
 
 ### Try it without cameras
 
@@ -64,9 +66,39 @@ Cameras are listed in `sources.json` in the data folder:
 | `networkCard` | Multicast only: the address of the network card that receives the stream. Without it Windows chooses |
 | `audio` | `true` records sound too. Default: `false` |
 | `enabled` | `false` stops recording this camera. Default: `true` |
+| `location` | The `id` of a storage folder. Without it the default folder is used |
 | `preset` | `lan` tries again after 5 seconds without data, `wan` after 15. Default: `lan` |
 
 Changes apply while Archivon runs, and only to the cameras that changed. If the file has a mistake, the last good list stays in use and the recorder's log says what is wrong.
+
+## Storage folders
+
+Finished files go to the folders in `locations.json` in the data folder:
+
+```json
+[
+  {
+    "id": "0b8e6c1e-4f0a-4c55-8a5f-2f6f1c9d1a01",
+    "name": "Local disk",
+    "root": "D:\\Recordings",
+    "default": true,
+    "cleanupDays": 14
+  }
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | Any UUID. It never changes |
+| `root` | A complete local folder or a network path. Windows access comes from the account that runs Archivon |
+| `default` | Exactly one folder has `true` |
+| `cleanupDays` | How long your own cleanup tool keeps files. Only for display: the page says whether the disk is large enough |
+
+A file is called, for example, `gate-north\2026-12-18\gate-north_20261218T213000+0200.ts`. The time is Israel time, and the offset keeps the repeated hour in October apart.
+
+**Archivon never deletes a stored recording.** It removes its working copy of a file after the stored copy is complete.
+
+**If you use a cleanup tool:** let it work in the storage folder, never in the working folder, and include `.ts` files. Archivon compares the folder with its database every 6 hours and marks what is gone. It marks nothing when the folder can't be reached, when the file `.nvr-location` in it is missing or wrong, or when more than 20 % is missing at once.
 
 ## Settings
 
@@ -76,14 +108,17 @@ Changes apply while Archivon runs, and only to the cameras that changed. If the 
 |---|---|
 | `recorder.ffmpegDir` | The folder of `ffmpeg.exe`. `null` looks in the folders of `PATH` |
 | `recorder.workDir` | Where recordings are written. It must be on this computer |
-| `recorder.minFreeGb` | Below this much free space, recording pauses. It continues by itself when there is space again |
+| `recorder.minFreeGb` | Below this much free space, recording pauses. It continues by itself when there is space again. Nothing is copied to a storage folder with less free space either |
+| `database.uri` | The database, such as `mongodb://127.0.0.1:27017/archivon`. `null`: files stay in the working folder |
+| `storage.checkHours` | How often the storage folders are compared with the database |
+| `storage.missingEntryDays` | After this many days the database entry of a missing file is removed. `0` keeps it |
 
 ## Develop
 
 | Command, in `server/` | Does |
 |---|---|
-| `npm test` | Runs all tests, in about a minute and a half. Use PowerShell or Command Prompt: some terminals block Ctrl+C, and one check is then skipped |
-| `node test/soak.mjs 30 10` | Records 30 made-up cameras for 10 minutes, checks that nothing is missing, and measures the load |
+| `npm test` | Runs all tests, in about two minutes. They start small databases of their own. Use PowerShell or Command Prompt: some terminals block Ctrl+C, and one check is then skipped |
+| `node test/soak.mjs 30 10` | Records 30 made-up cameras for 10 minutes, checks that nothing is missing in the storage folder, and measures the load |
 | `npm run lint` | Looks for mistakes in the code |
 | `npm run check-clean` | Looks for passwords, real addresses and other things that must not be published |
 
@@ -95,12 +130,13 @@ git config core.hooksPath .githooks
 
 ## How it is built
 
-A supervisor starts three separate programs, so a problem in one does not stop the others:
+A supervisor starts four separate programs, so a problem in one does not stop the others:
 
 | Part | Task |
 |---|---|
 | `recorder` | Records the sources, with one FFmpeg for each |
-| `indexer` | Will check finished files and add them to the index |
+| `indexer` | Checks finished files and enters them in the database. Damaged ones are put aside and kept |
+| `mover` | Moves files to the storage folders and watches those folders. It is separate, because a dead network server can hold up every file operation of a program |
 | `web` | Serves the interface |
 
 ## Licence

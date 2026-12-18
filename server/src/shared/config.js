@@ -29,6 +29,16 @@ const schema = z.strictObject({
     // Below this, recording pauses until there is space again. Nothing is ever deleted.
     minFreeGb: z.number().min(0).max(100_000).default(5),
   }).prefault({}),
+  database: z.strictObject({
+    // null: files are recorded, but nothing is entered or moved.
+    uri: z.string().regex(/^mongodb(?:\+srv)?:\/\/\S+\/[\w-]+(?:\?\S*)?$/, { error: 'must look like mongodb://127.0.0.1:27017/archivon' }).nullable().default(null),
+  }).prefault({}),
+  storage: z.strictObject({
+    // How often the storage folders are compared with the database.
+    checkHours: z.number().min(0.01).max(168).default(6),
+    // After this many days the database entry of a missing file is removed. Never a file. 0: keep it.
+    missingEntryDays: z.int().min(0).max(3650).default(30),
+  }).prefault({}),
 });
 
 /** A mistake the person running Archivon can fix. Shown without a stack trace. */
@@ -63,5 +73,8 @@ export function loadConfig(file) {
   } catch (e) {
     throw new ConfigError(`The settings file ${full} could not be read (${e.code}).`);
   }
-  return parseConfig(text, full);
+  const config = parseConfig(text, full);
+  // The development start uses a database of its own, whatever the settings file says.
+  if (process.env.ARCHIVON_DATABASE) config.database.uri = process.env.ARCHIVON_DATABASE;
+  return config;
 }

@@ -32,6 +32,8 @@ const MISTAKES = {
   'logs.maxFileMb': [(s) => { s.logs.maxFileMb = -1; }],
   dataDir: [(s) => { s.dataDir = ''; }],
   'recorder.workDir': [(s) => { s.recorder = { workDir: '\\\\server\\share' }; }, (s) => { s.dataDir = '\\\\server\\share'; }], // clean-ok: a made-up share
+  'database.uri': [(s) => { s.database = { uri: '127.0.0.1:27017' }; }, (s) => { s.database = { uri: 'mongodb://127.0.0.1:27017' }; }],
+  'storage.checkHours': [(s) => { s.storage = { checkHours: 0 }; }],
   'recorder.minFreeGb': [(s) => { s.recorder = { minFreeGb: -1 }; }],
   'prot': [(s) => { s.web.prot = 1; }],
 };

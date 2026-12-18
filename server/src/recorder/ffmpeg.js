@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { findProgram } from '../shared/programs.js';
 import { PRESETS } from './sources.js';
 
 const run = promisify(execFile);
@@ -10,9 +10,7 @@ const NEEDED = { 'protocol=udp': ['timeout', 'localaddr', 'overrun_nonfatal'], '
 
 /** Finds FFmpeg and checks that it can do what the recorder needs. */
 export async function findFfmpeg(dir) {
-  const places = dir ? [path.resolve(dir)] : (process.env.PATH ?? '').split(path.delimiter).filter((p) => path.isAbsolute(p));
-  const file = places.map((p) => path.join(p, 'ffmpeg.exe')).find((f) => existsSync(f));
-  if (!file) throw new Error(dir ? `ffmpeg.exe is not in ${dir}` : 'ffmpeg.exe is in none of the folders of PATH');
+  const file = findProgram(dir, 'ffmpeg.exe');
   const ask = async (...args) => (await run(file, ['-hide_banner', ...args], { windowsHide: true, timeout: 15_000, maxBuffer: 1 << 24 })).stdout;
   const [version, ...help] = await Promise.all([ask('-version'), ...Object.keys(NEEDED).map((topic) => ask('-h', topic))]);
   const missing = Object.entries(NEEDED).flatMap(([topic, names], i) => names.filter((n) => !new RegExp(`^\\s*-${n}\\s`, 'm').test(help[i])).map((n) => `${n} (${topic})`));

@@ -88,12 +88,12 @@ function cameraRow(camera) {
   state.append(line);
   if (!lost && camera.cause) state.append(el('p', t(`cause.${camera.cause}`), { class: 'cause' }));
   row.append(state);
-  const number = (value, digits) => (lost || value === null ? '—' : value.toFixed(digits));
+  const figure = (value, digits) => (lost || value === null ? '—' : value.toFixed(digits));
   const values = {
-    fps: el('bdi', number(camera.fps, 0), { dir: 'ltr' }),
-    mbps: el('bdi', lost || camera.mbps === null ? '—' : `${number(camera.mbps, 1)} Mbps`, { dir: 'ltr' }),
+    fps: el('bdi', figure(camera.fps, 0), { dir: 'ltr' }),
+    mbps: el('bdi', lost || camera.mbps === null ? '—' : `${figure(camera.mbps, 1)} Mbps`, { dir: 'ltr' }),
     lastData: lost || camera.lastDataMs === null ? el('bdi', '—', { dir: 'ltr' }) : el('span', ago(camera.lastDataMs)),
-    restarts: el('bdi', number(camera.restarts, 0), { dir: 'ltr' }),
+    restarts: el('bdi', figure(camera.restarts, 0), { dir: 'ltr' }),
   };
   for (const [key, value] of Object.entries(values)) {
     const cell = el('td', undefined, { 'data-label': t(`camera.${key}`) });
@@ -102,8 +102,82 @@ function cameraRow(camera) {
   }
   return row;
 }
+const LOOK_OF_FOLDER = { ok: 'healthy', unreachable: 'offline', 'marker-missing': 'offline', 'marker-wrong': 'offline' };
+const FOLDER_COLUMNS = ['name', 'state', 'space', 'perDay', 'daysLeft', 'missing'];
+
+const number = (value, digits = 0) => new Intl.NumberFormat(language, { maximumFractionDigits: digits }).format(value);
+/** A size with its unit, kept in one piece so that it is not reversed inside Hebrew. */
+function bytes(value) {
+  const [unit, size] = value >= 1e12 ? ['TB', 1e12] : value >= 1e9 ? ['GB', 1e9] : ['MB', 1e6];
+  return el('bdi', `${number(value / size, value / size < 10 ? 1 : 0)} ${unit}`, { dir: 'ltr' });
+}
+/** A text in which {a}, {b} … are replaced by elements. */
+function phrase(key, values) {
+  const span = el('span');
+  for (const part of t(key).split(/(\{\w+\})/)) span.append(values[part.slice(1, -1)] ?? part);
+  return span;
+}
+function folderRow(folder) {
+  const known = !lost && folder.state !== 'unknown';
+  const look = !known ? 'unknown' : folder.state === 'ok' && folder.warnings.length ? 'degraded' : LOOK_OF_FOLDER[folder.state];
+  const row = el('tr');
+  const title = el('th', undefined, { scope: 'row' });
+  title.append(el('bdi', folder.name));
+  const state = el('td', undefined, { class: 'main' });
+  const line = el('p', undefined, { class: 'state', 'data-look': look });
+  line.append(shape(look), el('span', t(`folder.${!known ? 'unknown' : look === 'degraded' ? 'warning' : folder.state}`)));
+  state.append(line);
+  if (known) for (const w of folder.warnings) state.append(el('p', t(`warning.${w}`), { class: 'cause' }));
+  if (known && folder.cleanup) {
+    const { days, needed, available } = folder.cleanup;
+    const text = el('p', undefined, { class: 'cause' });
+    text.append(phrase('folder.cleanup', { days: el('bdi', number(days)), needed: bytes(needed), available: bytes(available) }));
+    state.append(text);
+  }
+  const dash = () => el('bdi', '—', { dir: 'ltr' });
+  const space = el('div');
+  if (known && folder.total !== null) {
+    space.append(phrase('folder.free', { free: bytes(folder.free), total: bytes(folder.total) }));
+    const bar = el('div', undefined, { class: 'bar', 'aria-hidden': 'true' });
+    const used = el('span');
+    used.style.width = `${(1 - folder.free / folder.total) * 100}%`;
+    bar.append(used);
+    space.append(bar);
+  } else space.append(dash());
+  const measured = known && folder.state === 'ok';
+  const values = {
+    space,
+    perDay: !measured ? dash() : folder.perDay === null ? el('span', t('folder.tooEarly')) : bytes(folder.perDay),
+    daysLeft: !measured || folder.daysLeft === null ? dash() : el('bdi', number(folder.daysLeft), { dir: 'ltr' }),
+    missing: known ? el('bdi', number(folder.missing), { dir: 'ltr' }) : dash(),
+  };
+  row.append(title, state);
+  for (const [key, value] of Object.entries(values)) {
+    const cell = el('td', undefined, { 'data-label': t(`folder.${key}`) });
+    cell.append(value);
+    row.append(cell);
+  }
+  return row;
+}
+function drawStorage() {
+  const storage = last?.storage;
+  const folders = storage?.locations ?? [];
+  setText('storage-title', t('storage.title'));
+  setText('no-storage', storage && !folders.length ? t('storage.none') : '');
+  $('storage').hidden = !folders.length;
+  const head = el('tr');
+  head.append(...FOLDER_COLUMNS.map((c) => el('th', t(`folder.${c}`), { scope: 'col' })));
+  $('storage-head').replaceChildren(head);
+  $('storage-rows').replaceChildren(...folders.map(folderRow));
+  const w = lost ? null : storage?.waiting;
+  const old = w?.oldestMs > 3_600_000;
+  $('waiting').replaceChildren(...(w?.files ? [phrase(old ? 'storage.waitingLong' : 'storage.waiting', { files: el('bdi', number(w.files)), size: bytes(w.bytes), since: ago(w.oldestMs) })] : []));
+  $('waiting').className = old ? 'below problem' : 'below';
+  $('quarantine').replaceChildren(...(!lost && storage?.quarantine ? [phrase('storage.quarantine', { files: el('bdi', number(storage.quarantine)) })] : []));
+}
 function drawCameras() {
-  const { cameras = [], problems = [] } = last?.recording ?? {};
+  const { cameras = [] } = last?.recording ?? {};
+  const problems = [...(last?.recording?.problems ?? []), ...(last?.storage?.problems ?? [])];
   setText('cameras-title', t('cameras.title'));
   setText('no-cameras', last && !cameras.length ? t('cameras.none') : '');
   $('cameras').hidden = !cameras.length;
@@ -135,6 +209,7 @@ function draw() {
   $('language').lang = language === 'he' ? 'en' : 'he';
   setText('lost', lost ? t('connection.lost') : '');
   drawCameras();
+  drawStorage();
   $('parts').replaceChildren(...(last?.parts ?? []).map(card));
 }
 function applyTheme() {

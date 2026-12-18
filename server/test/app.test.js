@@ -3,7 +3,8 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
-import { camera, cleanup, ctrlCWorksHere, freePort, freeUdpPort, isAlive, makeVideo, pictures, press, recordings, runArchivon, send, settings, startArchivon, tempDir, waitFor } from './helpers.js';
+import { MongoClient } from 'mongodb';
+import { camera, cleanup, ctrlCWorksHere, freePort, freeUdpPort, isAlive, makeVideo, pictures, press, recordings, runArchivon, send, settings, startArchivon, startDatabase, tempDir, waitFor } from './helpers.js';
 
 // These tests run the real program with its real waiting times.
 
@@ -11,7 +12,7 @@ test('start, recover, refuse a second copy, and stop with Ctrl+C', async (t) => 
   const dir = tempDir(t);
   const app = await startArchivon(t, dir);
   const pids = Object.fromEntries(app.first.parts.map((p) => [p.name, p.pid]));
-  assert.deepEqual(Object.keys(pids), ['recorder', 'indexer', 'web']);
+  assert.deepEqual(Object.keys(pids), ['recorder', 'indexer', 'mover', 'web']);
 
   await t.test('a second copy refuses to start', async () => {
     const second = runArchivon(t, app.file);
@@ -57,7 +58,7 @@ test('start, recover, refuse a second copy, and stop with Ctrl+C', async (t) => 
     assert.equal(code.code, 0, app.err);
     assert.deepEqual(Object.values(pids).filter(isAlive), []);
     const order = [...app.out.matchAll(/^(\w+): stopped\b/gm)].map((m) => m[1]);
-    assert.deepEqual(order, ['web', 'recorder', 'indexer'], app.out);
+    assert.deepEqual(order, ['web', 'recorder', 'indexer', 'mover'], app.out);
     const logs = path.join(dir, 'logs');
     const text = readdirSync(logs).map((f) => readFileSync(path.join(logs, f), 'utf8')).join('');
     assert.doesNotMatch(text, /did not stop in time|"level":"fatal"/);
@@ -105,7 +106,10 @@ test('cameras record in the real program: the recorder is killed, and later Ctrl
   const video = await makeVideo(dir);
   const sources = [camera(await freeUdpPort(), { slug: 'gate' }), camera(await freeUdpPort(), { slug: 'gate-north' })];
   for (const s of sources) send(t, video, s);
-  const app = await startArchivon(t, dir, sources);
+  const db = await startDatabase(t);
+  const root = path.join(dir, 'recordings');
+  const locations = [{ id: '00000000-0000-4000-8000-00000000aaaa', name: 'אחסון', root, default: true }];
+  const app = await startArchivon(t, dir, sources, { database: db.uri('app'), locations });
   const recording = (not = []) => waitFor('both cameras to record', async () => {
     const list = (await app.health())?.recording.cameras ?? [];
     return list.length === 2 && list.every((c) => c.pid && !not.includes(c.pid) && c.lastDataMs !== null && c.lastDataMs < 2500) && list;
@@ -128,11 +132,14 @@ test('cameras record in the real program: the recorder is killed, and later Ctrl
   const read = (start) => readdirSync(logs).filter((f) => f.startsWith(start)).map((f) => readFileSync(path.join(logs, f), 'utf8')).join('');
   assert.doesNotMatch(read('archivon-source-'), /nobody asked|did not stop in time/);
   assert.deepEqual(readdirSync(logs).filter((f) => f.includes('source')).sort(), ['archivon-source-gate-north.1.log', 'archivon-source-gate.1.log'].sort());
-  const told = read('archivon-indexer').split('\n').filter((l) => l.includes('file finished')).map((l) => JSON.parse(l).file);
-  const onDisk = recordings(path.join(dir, 'work'));
-  for (const f of onDisk) assert.ok(await pictures(f) > 0, `${f} can not be read`);
-  // The files of the killed recorder could not be reported. The indexer will find them in the folder.
-  assert.equal(onDisk.length, 4);
-  assert.deepEqual(told.sort(), onDisk.filter((f) => told.includes(f)));
-  assert.equal(told.length, 2);
+  // Two files were cut off by the kill, and two were finished by the stop. All are entered, and stored now or at the next start.
+  const client = new MongoClient(db.uri('app'));
+  const entries = await client.db().collection('recordings').find().toArray();
+  await client.close();
+  const files = [...recordings(path.join(dir, 'work')), ...recordings(root)].sort();
+  assert.equal(files.length, 4);
+  for (const f of files) assert.ok(await pictures(f) > 0, `${f} can not be read`);
+  assert.deepEqual(entries.map((e) => (e.state === 'stored' ? path.join(root, e.relPath) : path.join(dir, 'work', e.origin))).sort(), files);
+  assert.ok(entries.every((e) => sources.some((x) => x.id === e.sourceId)));
+  assert.ok(entries.filter((e) => e.state === 'stored').length >= 2);
 });

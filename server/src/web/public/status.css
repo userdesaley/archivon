@@ -36,8 +36,11 @@ h1 { margin: 0 0 8px; font-size: 28px; line-height: 1.2; }
 .problem { margin: 0 0 16px; padding: 12px 16px; border: 1px solid var(--degraded); border-radius: 10px; }
 section { margin: 0 0 32px; }
 section h2 { margin: 0 0 12px; font-size: 20px; }
-#no-cameras { margin: 0; color: var(--text-2); }
-#no-cameras:empty { display: none; }
+.empty { margin: 0; color: var(--text-2); }
+.below { margin: 12px 0 0; font-size: 14px; color: var(--text-2); }
+.empty:empty, .below:empty { display: none; }
+.bar { height: 8px; margin: 8px 0 0; border-radius: 4px; background: var(--raised); border: 1px solid var(--border); overflow: hidden; }
+.bar span { display: block; height: 100%; background: var(--accent); }
 table { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; font-size: 15px; }
 table[hidden] { display: none; }
 th, td { padding: 12px 16px; text-align: start; vertical-align: top; font-weight: 400; }
@@ -54,7 +57,7 @@ td bdi { font-family: "IBM Plex Mono", Consolas, monospace; white-space: nowrap;
   tr + tr { border-block-start: 1px solid var(--border); }
   tbody th, tbody td { padding: 3px 0; border: 0; }
   tbody th { font-size: 17px; }
-  td:not(.main) { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
+  td:not(.main) { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; font-size: 14px; }
   td:not(.main)::before { content: attr(data-label); color: var(--text-2); }
 }
 .parts {

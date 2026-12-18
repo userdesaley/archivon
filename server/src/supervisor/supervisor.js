@@ -12,7 +12,7 @@ export const DEFAULT_TIMING = {
  * Starts the workers, restarts the ones that fail, and stops them in order.
  * Emits 'change' with the new status whenever a worker changes state.
  *
- * `workers` is in starting order: {name, entry, stopMs, wantsStatus?}. They stop in the order of `stopOrder`.
+ * `workers` is in starting order: {name, entry, stopMs, wantsStatus?, env?}. They stop in the order of `stopOrder`.
  */
 export class Supervisor extends EventEmitter {
   #config; #log; #timing; #stopOrder;
@@ -74,7 +74,7 @@ export class Supervisor extends EventEmitter {
   #launch(w) {
     w.nextTryAt = null;
     w.lastSeen = Date.now();
-    const child = fork(w.entry, w.args ?? [], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+    const child = fork(w.entry, w.args ?? [], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'], env: { ...process.env, ...w.env } });
     w.child = child;
     let ended = false;
     const onEnd = (why) => {

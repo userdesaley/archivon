@@ -1,12 +1,12 @@
 import { EventEmitter } from 'node:events';
-import { mkdir, readFile, rename, statfs, writeFile } from 'node:fs/promises';
-import path from 'node:path';
+import { mkdir, statfs } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
+import { ListFile } from '../shared/list-file.js';
 import { Camera } from './camera.js';
 import { findFfmpeg } from './ffmpeg.js';
 import { Gate } from './gate.js';
 import { LineLog } from './line-log.js';
-import { parseSources, SourcesError } from './sources.js';
+import { parseSources } from './sources.js';
 
 const GB = 1e9;
 const TIMING = { sourcesMs: 2_000, checkMs: 1_000, diskMs: 10_000, ffmpegMs: 30_000 };
@@ -17,11 +17,11 @@ const TIMING = { sourcesMs: 2_000, checkMs: 1_000, diskMs: 10_000, ffmpegMs: 30_
  */
 export class Recorder extends EventEmitter {
   #config; #log; #openLog; #timing; #cameraTiming; #freeBytes;
-  #file; #lastGood; #wallClock; #clockLead = null; #renew = 0;
-  #sources = []; #ffmpeg = null; #stopping = false;
+  #list; #wallClock; #clockLead = null; #renew = 0;
+  #ffmpeg = null; #stopping = false;
   #paused = null;             // null until the disk was looked at; nothing starts before that
   #cameras = new Map(); #logs = new Map(); #gate = new Gate(5, 1_500);
-  #problems = new Set(); #timers = new Set(); #seenText = null; #reportedText = null;
+  #problems = new Set(); #timers = new Set();
   #work = Promise.resolve();
 
   /** `openLog(name)` gives {log, close} for the messages of one camera. */
@@ -31,16 +31,17 @@ export class Recorder extends EventEmitter {
     this.#timing = { ...TIMING, ...timing }; this.#cameraTiming = cameraTiming;
     this.#freeBytes = freeBytes ?? (async () => { const d = await statfs(config.recorder.workDir); return d.bavail * d.bsize; });
     this.#wallClock = wallClock;
-    this.#file = path.join(config.dataDir, 'sources.json');
-    this.#lastGood = path.join(config.dataDir, 'state', 'sources.last-good.json');
+    this.#list = new ListFile({
+      dataDir: config.dataDir, name: 'sources', parse: parseSources, log,
+      onChange: () => this.#reconcile(), onProblem: (name, on) => this.#problem(name, on),
+    });
   }
 
   async start() {
-    await mkdir(path.dirname(this.#lastGood), { recursive: true });
-    await this.#loadLastGood();
+    await this.#list.load();
     this.#every(this.#timing.diskMs, () => this.#checkDisk());
     this.#every(this.#timing.ffmpegMs, () => this.#checkFfmpeg());
-    this.#every(this.#timing.sourcesMs, () => this.#checkSources());
+    this.#every(this.#timing.sourcesMs, () => this.#list.check());
     this.#every(this.#timing.checkMs, async () => {
       const now = Date.now();
       this.#checkClock();
@@ -65,7 +66,7 @@ export class Recorder extends EventEmitter {
     const now = Date.now();
     return {
       problems: [...this.#problems],
-      cameras: this.#sources.map((s) => {
+      cameras: this.#list.items.map((s) => {
         const entry = this.#cameras.get(s.id);
         if (entry) return entry.camera.status(now);
         const state = !s.enabled ? 'off' : this.#paused ? 'paused' : 'unknown';
@@ -90,50 +91,6 @@ export class Recorder extends EventEmitter {
 
   #problem(name, on) {
     if (on) this.#problems.add(name); else this.#problems.delete(name);
-  }
-
-  async #loadLastGood() {
-    try {
-      this.#sources = parseSources(await readFile(this.#lastGood, 'utf8'));
-    } catch (e) {
-      if (e.code !== 'ENOENT') this.#log.warn(e, 'the saved camera list could not be read');
-    }
-  }
-
-  async #checkSources() {
-    let text = null;
-    try {
-      text = await readFile(this.#file, 'utf8');
-    } catch (e) {
-      if (e.code !== 'ENOENT') throw e;
-    }
-    if (text === null) {
-      // A lost file must not stop cameras that are recording.
-      this.#problem('sources-missing', this.#sources.length > 0);
-      this.#seenText = null;
-      this.#reportedText = null;
-      return;
-    }
-    this.#problem('sources-missing', false);
-    if (text === this.#reportedText) return;
-    try {
-      const list = parseSources(text, this.#sources);
-      this.#reportedText = text;
-      this.#problem('sources-invalid', false);
-      if (JSON.stringify(list) === JSON.stringify(this.#sources)) return;
-      this.#sources = list;
-      this.#log.info({ cameras: list.length }, 'camera list read');
-      this.#reconcile();                                         // first, so that a full disk can't stop new cameras
-      await writeFile(`${this.#lastGood}.new`, JSON.stringify(list, null, 2));
-      await rename(`${this.#lastGood}.new`, this.#lastGood);
-    } catch (e) {
-      if (!(e instanceof SourcesError)) throw e;
-      // An editor may be in the middle of saving, so a mistake counts only when it is still there next time.
-      if (text !== this.#seenText) { this.#seenText = text; return; }
-      this.#reportedText = text;
-      this.#problem('sources-invalid', true);
-      this.#log.error({ mistakes: e.lines }, 'the camera file has a mistake, the last good list stays in use');
-    }
   }
 
   /**
@@ -195,8 +152,9 @@ export class Recorder extends EventEmitter {
 
   async #match() {
     const wanted = new Map(this.#ffmpeg && this.#paused === false && !this.#stopping
-      ? this.#sources.filter((s) => s.enabled).map((s) => [s.id, s]) : []);
-    const key = (s) => `${this.#renew} ${JSON.stringify(s)}`;
+      ? this.#list.items.filter((s) => s.enabled).map((s) => [s.id, s]) : []);
+    // Where the files go afterwards does not matter for the recording.
+    const key = (s) => `${this.#renew} ${JSON.stringify(s && { ...s, location: undefined })}`;
     const gone = [...this.#cameras].filter(([id, c]) => c.key !== key(wanted.get(id)));
     // All old ones end first, because a new one may need the port of an old one.
     await Promise.all(gone.map(([, c]) => c.camera.stop()));

@@ -1,12 +1,19 @@
 import { runWorker } from '../shared/worker.js';
+import { Indexer } from './indexer.js';
 
-let log;
+let indexer;
 
-// Checking, indexing and moving files starts with the next milestone. For now each finished file is only noted.
 runWorker({
   name: 'indexer',
-  start: (context) => { log = context.log; },
-  onEvent(name, data) {
-    if (name === 'file-finished') log?.info(data, 'file finished');
+  start({ config, log, tell }) {
+    indexer = new Indexer({ config, log });
+    indexer.on('status', (status) => tell('web', 'indexing', status));
+    indexer.on('entered', () => tell('mover', 'entered'));
+    indexer.start();
   },
+  onEvent(name, data) {
+    if (name === 'file-finished') indexer?.finished(data);
+    if (name === 'moved') indexer?.moved();
+  },
+  stop: () => indexer?.stop(),
 });
