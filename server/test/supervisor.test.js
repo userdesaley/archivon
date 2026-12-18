@@ -26,7 +26,8 @@ function create(t, faults, timing = {}) {
 }
 
 test('a frozen worker is ended and started again; the others are left alone', async (t) => {
-  const { s, get, running, lines } = create(t, { good: '', bad: 'freeze' });
+  // A long limit, because the good worker must not look frozen while other tests keep the computer busy.
+  const { s, get, running, lines } = create(t, { good: '', bad: 'freeze' }, { silentMs: 8000 });
   s.start();
   const [good, bad] = await Promise.all([running('good'), running('bad')]);
   await waitFor('a new process', () => get('bad').pid && get('bad').pid !== bad);

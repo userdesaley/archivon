@@ -4,6 +4,7 @@ const REFRESH_MS = 2000;
 // The shapes used for health everywhere in the product, so a state never depends on colour alone.
 const SHAPES = {
   healthy: ['circle', { cx: 8, cy: 8, r: 6, fill: 'currentColor' }],
+  degraded: ['polygon', { points: '8,2 15,14 1,14', fill: 'currentColor' }],
   unstable: ['polyline', { points: '1,10 5,4 9,12 15,5', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.5, 'stroke-linejoin': 'round' }],
   offline: ['rect', { x: 2, y: 2, width: 12, height: 12, rx: 2, fill: 'currentColor' }],
   unknown: ['circle', { cx: 8, cy: 8, r: 6, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-dasharray': '3 2' }],
@@ -64,6 +65,55 @@ function card(part) {
   return item;
 }
 
+const LOOK_OF_CAMERA = { healthy: 'healthy', degraded: 'degraded', unstable: 'unstable', offline: 'offline', paused: 'offline' };
+const COLUMNS = ['name', 'state', 'fps', 'mbps', 'lastData', 'restarts'];
+
+function ago(ms) {
+  const f = new Intl.RelativeTimeFormat(language, { numeric: 'auto', style: 'short' });
+  const s = ms < 2500 ? 0 : Math.round(ms / 1000);
+  if (s < 100) return f.format(-s, 'second');
+  return s < 5400 ? f.format(-Math.round(s / 60), 'minute') : f.format(-Math.round(s / 3600), 'hour');
+}
+function cameraRow(camera) {
+  const look = lost ? 'unknown' : LOOK_OF_CAMERA[camera.state] ?? 'unknown';
+  const word = lost ? 'unknown' : camera.state;
+  const row = el('tr');
+  row.append(el('th', camera.name, { scope: 'row', dir: 'auto' }));
+  const state = el('td', undefined, { class: 'main' });
+  const line = el('p', undefined, { class: 'state', 'data-look': look });
+  line.append(shape(look), el('span', t(`look.${word}`)));
+  state.append(line);
+  if (!lost && camera.cause) state.append(el('p', t(`cause.${camera.cause}`), { class: 'cause' }));
+  row.append(state);
+  const number = (value, digits) => (lost || value === null ? '—' : value.toFixed(digits));
+  const values = {
+    fps: el('bdi', number(camera.fps, 0), { dir: 'ltr' }),
+    mbps: el('bdi', lost || camera.mbps === null ? '—' : `${number(camera.mbps, 1)} Mbps`, { dir: 'ltr' }),
+    lastData: el('span', lost || camera.lastDataMs === null ? '—' : ago(camera.lastDataMs)),
+    restarts: el('bdi', number(camera.restarts, 0), { dir: 'ltr' }),
+  };
+  for (const [key, value] of Object.entries(values)) {
+    const cell = el('td', undefined, { 'data-label': t(`camera.${key}`) });
+    cell.append(value);
+    row.append(cell);
+  }
+  return row;
+}
+function drawCameras() {
+  const { cameras = [], problems = [] } = last?.recording ?? {};
+  setText('cameras-title', t('cameras.title'));
+  setText('no-cameras', last && !cameras.length ? t('cameras.none') : '');
+  $('cameras').hidden = !cameras.length;
+  const head = el('tr');
+  head.append(...COLUMNS.map((c) => el('th', t(`camera.${c}`), { scope: 'col' })));
+  $('camera-head').replaceChildren(head);
+  $('camera-rows').replaceChildren(...cameras.map(cameraRow));
+  const texts = lost ? [] : problems.map((p) => t(`problem.${p}`));
+  if ([...$('problems').children].map((p) => p.textContent).join('\n') !== texts.join('\n')) {
+    $('problems').replaceChildren(...texts.map((x) => el('p', x, { class: 'problem' })));
+  }
+}
+
 // Writes only real changes, so a screen reader is not interrupted at every refresh.
 function setText(id, text) { if ($(id).textContent !== text) $(id).textContent = text; }
 
@@ -81,6 +131,7 @@ function draw() {
   setText('language', t('action.language'));
   $('language').lang = language === 'he' ? 'en' : 'he';
   setText('lost', lost ? t('connection.lost') : '');
+  drawCameras();
   $('parts').replaceChildren(...(last?.parts ?? []).map(card));
 }
 function applyTheme() {

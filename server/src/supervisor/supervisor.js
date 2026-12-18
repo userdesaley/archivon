@@ -94,6 +94,11 @@ export class Supervisor extends EventEmitter {
   #message(w, child, msg) {
     if (child !== w.child) return;
     w.lastSeen = Date.now();
+    if (msg.type === 'event') {
+      const other = this.#workers.get(msg.to);
+      if (other) this.#send(other, { type: 'event', name: msg.name, data: msg.data });
+      return;
+    }
     if (msg.type !== 'ready' || w.state !== 'starting') return;
     this.#log.info({ worker: w.name, workerPid: child.pid }, 'worker is running');
     w.healthy = setTimeout(() => { w.failures = 0; }, this.#timing.healthyMs);

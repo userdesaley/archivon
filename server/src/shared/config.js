@@ -20,6 +20,15 @@ const schema = z.strictObject({
     maxFileMb: z.number().min(0.01).max(1024),
     keepFiles: z.int().min(1).max(1000),
   }),
+  // Every value has a default, so a settings file from an earlier version keeps working.
+  recorder: z.strictObject({
+    // Folder with ffmpeg.exe. null: look in the folders of PATH.
+    ffmpegDir: z.string().min(1).nullable().default(null),
+    // Recordings are written here first. A network path would stop recording whenever the network does.
+    workDir: z.string().min(1).refine((p) => !/^[\\/]{2}/.test(p), { error: 'must be a folder on this computer, not a network path' }).default('work'),
+    // Below this, recording pauses until there is space again. Nothing is ever deleted.
+    minFreeGb: z.number().min(0).max(100_000).default(5),
+  }).prefault({}),
 });
 
 /** A mistake the person running Archivon can fix. Shown without a stack trace. */
@@ -39,6 +48,10 @@ export function parseConfig(text, file) {
   }
   const config = result.data;
   config.dataDir = path.resolve(path.dirname(file), config.dataDir);
+  config.recorder.workDir = path.resolve(config.dataDir, config.recorder.workDir);
+  if (config.recorder.workDir.startsWith('\\\\')) {
+    throw new ConfigError(`${file} has a mistake:\n  recorder.workDir: must be a folder on this computer, not a network path`);
+  }
   return config;
 }
 

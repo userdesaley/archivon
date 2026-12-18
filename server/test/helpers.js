@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import dgram from 'node:dgram';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -75,7 +76,8 @@ export function runArchivon(t, configFile) {
   return app;
 }
 
-export async function startArchivon(t, dir) {
+export async function startArchivon(t, dir, sources) {
+  if (sources) writeFileSync(path.join(dir, 'sources.json'), JSON.stringify(sources));
   const port = await freePort();
   const file = path.join(dir, 'app.json');
   writeFileSync(file, JSON.stringify(settings({ web: { port } })));
@@ -123,3 +125,55 @@ export async function ctrlCWorksHere() {
   clearTimeout(timer);
   return code === 5;
 }
+
+// --- made-up cameras
+
+const run = promisify(execFile);
+
+export async function freeUdpPort() {
+  const s = dgram.createSocket('udp4');
+  await new Promise((resolve) => { s.bind(0, '127.0.0.1', resolve); });
+  const { port } = s.address();
+  await new Promise((resolve) => { s.close(resolve); });
+  return port;
+}
+
+export async function makeVideo(dir, { seconds = 20, keyframeEvery = 25 } = {}) {
+  const file = path.join(dir, `video-${keyframeEvery}.mp4`);
+  await run('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25', '-t', String(seconds), '-c:v', 'libx264', '-preset', 'ultrafast',
+    '-b:v', '300k', '-x264-params', `keyint=${keyframeEvery}:min-keyint=${keyframeEvery}:scenecut=0`, file], { windowsHide: true });
+  return file;
+}
+
+let count = 0;
+export const camera = (port, over = {}) => ({
+  id: `00000000-0000-4000-8000-${String(count += 1).padStart(12, '0')}`, slug: `cam-${count}`, name: `מצלמה ${count}`,
+  protocol: 'udp-unicast', address: '127.0.0.1', port, ...over,
+});
+
+/** Sends the video again and again in real time, as a camera does. Nothing leaves this computer. */
+export function send(t, video, { address, port }) {
+  const only = address.startsWith('127.') ? '' : '&localaddr=127.0.0.1&ttl=0';
+  const child = spawn('ffmpeg', ['-loglevel', 'error', '-re', '-stream_loop', '-1', '-i', video, '-c', 'copy', '-f', 'mpegts', `udp://${address}:${port}?pkt_size=1316${only}`], { windowsHide: true, stdio: 'ignore' });
+  const ended = once(child, 'exit');
+  const stop = async () => { child.kill(); await ended; };
+  cleanup(t, stop);
+  return stop;
+}
+
+/** Counts the pictures in a file. 0 means that it can not be read. */
+export async function pictures(file) {
+  try {
+    const { stdout } = await run('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-count_packets', '-show_entries', 'stream=nb_read_packets', '-of', 'csv=p=0', file], { windowsHide: true });
+    return Number.parseInt(stdout, 10) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Every recorded file under a folder, oldest first. */
+export const recordings = (dir) => readdirSync(dir, { recursive: true }).filter((f) => f.endsWith('.ts')).sort().map((f) => path.join(dir, f));
+
+/** Stops a process from running, without ending it. */
+export const freeze = (pid) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+  '-File', path.join(import.meta.dirname, 'fixtures', 'freeze.ps1'), '-TargetId', String(pid)], { windowsHide: true });

@@ -9,7 +9,20 @@ const CSP = [
   "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
 ].join('; ');
 
-export function createApp({ basePath, getParts, log }) {
+const OLD_REPORT_MS = 10_000;
+
+/** What the recorder said last. When it is silent, nobody knows how the cameras are doing. */
+function camerasNow(report, now) {
+  if (!report) return { current: false, problems: [], cameras: [] };
+  const current = now - report.at < OLD_REPORT_MS;
+  return {
+    current,
+    problems: current ? report.problems : [],
+    cameras: report.cameras.map((c) => (current ? c : { ...c, state: 'unknown', cause: null, fps: null, mbps: null, lastDataMs: null, nextTryMs: null })),
+  };
+}
+
+export function createApp({ basePath, getParts, getCameras = () => null, log }) {
   const brand = JSON.parse(readFileSync(path.join(BRAND_DIR, 'brand.json'), 'utf8'));
   const app = express();
   app.disable('x-powered-by');
@@ -30,7 +43,7 @@ export function createApp({ basePath, getParts, log }) {
       ...p, nextTryInMs: nextTryAt === null ? null : Math.max(0, nextTryAt - now),
     }));
     const ok = parts.length > 0 && parts.every((p) => p.state === 'running');
-    res.json({ status: ok ? 'ok' : 'degraded', version: VERSION, parts });
+    res.json({ status: ok ? 'ok' : 'degraded', version: VERSION, parts, recording: camerasNow(getCameras(), now) });
   });
   site.get('/brand.json', (req, res) => res.json({ name: brand.name }));
   site.get('/logo.svg', (req, res) => res.sendFile(brand.logo, { root: BRAND_DIR }));

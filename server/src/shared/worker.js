@@ -5,16 +5,21 @@ import { openLog } from './logger.js';
  *
  * Messages from the supervisor: {type:'init', config, heartbeatMs}, {type:'shutdown'}, {type:'status', status}
  * Messages to the supervisor:   {type:'ready'}, {type:'alive'}
+ * Both ways:                    {type:'event', to, name, data}, which the supervisor passes on to the worker `to`
  *
- * @param {{name: string, start?: Function, stop?: Function, onStatus?: Function}} part
+ * `start` gets {config, log, tell}; `tell(to, name, data)` sends an event. An event is lost when the other
+ * worker is down, so it must never be the only record of something.
+ * `onInterrupt` runs at Ctrl+C, before the supervisor says anything, because child programs get that key too.
+ *
+ * @param {{name: string, start?: Function, stop?: Function, onStatus?: Function, onEvent?: Function, onInterrupt?: Function}} part
  */
-export function runWorker({ name, start, stop, onStatus }) {
+export function runWorker({ name, start, stop, onStatus, onEvent, onInterrupt }) {
   if (!process.send) {
     console.error(`The ${name} is started by the supervisor. Run "npm run dev" instead.`);
     process.exit(1);
   }
   // Ctrl+C reaches every process in the console. The supervisor alone decides the order of stopping.
-  for (const signal of ['SIGINT', 'SIGBREAK', 'SIGHUP']) process.on(signal, () => {});
+  for (const signal of ['SIGINT', 'SIGBREAK', 'SIGHUP']) process.on(signal, () => onInterrupt?.());
 
   let log;
   let close = () => {};
@@ -23,6 +28,7 @@ export function runWorker({ name, start, stop, onStatus }) {
 
   // The supervisor may disappear at any moment, and then a message can't be delivered.
   const send = (msg) => { if (process.connected) process.send(msg, () => {}); };
+  const tell = (to, event, data) => send({ type: 'event', to, name: event, data });
 
   async function finish(why) {
     if (stopping) return;
@@ -55,7 +61,7 @@ export function runWorker({ name, start, stop, onStatus }) {
   process.on('message', async (msg) => {
     if (msg.type === 'init') {
       ({ log, close } = await openLog(msg.config, name));
-      await start?.({ config: msg.config, log });
+      await start?.({ config: msg.config, log, tell });
       if (stopping) return;
       heartbeat = setInterval(() => send({ type: 'alive' }), msg.heartbeatMs);
       log.info('started');
@@ -64,6 +70,8 @@ export function runWorker({ name, start, stop, onStatus }) {
       finish('stopping');
     } else if (msg.type === 'status') {
       onStatus?.(msg.status);
+    } else if (msg.type === 'event') {
+      onEvent?.(msg.name, msg.data);
     }
   });
 }

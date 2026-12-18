@@ -9,5 +9,10 @@
     "level": "info",
     "maxFileMb": 100,
     "keepFiles": 14
+  },
+  "recorder": {
+    "ffmpegDir": null,
+    "workDir": "work",
+    "minFreeGb": 5
   }
 }

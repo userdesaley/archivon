@@ -10,6 +10,6 @@ const names = (list) => Object.fromEntries(list.split(' ').map((n) => [n, 'reado
 const common = 'console setTimeout clearTimeout setInterval clearInterval fetch AbortSignal URL';
 
 export default [
-  { files: ['**/*.js'], ignores: ['src/web/public/**'], languageOptions: { globals: names(`${common} process Buffer`) }, rules },
+  { files: ['**/*.js', '**/*.mjs'], ignores: ['src/web/public/**'], languageOptions: { globals: names(`${common} process Buffer`) }, rules },
   { files: ['src/web/public/**/*.js'], languageOptions: { globals: names(`${common} document localStorage matchMedia`) }, rules },
 ];

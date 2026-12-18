@@ -31,6 +31,8 @@ const MISTAKES = {
   'logs.keepFiles': [(s) => { s.logs.keepFiles = 0; }, (s) => { s.logs.keepFiles = 1.5; }],
   'logs.maxFileMb': [(s) => { s.logs.maxFileMb = -1; }],
   dataDir: [(s) => { s.dataDir = ''; }],
+  'recorder.workDir': [(s) => { s.recorder = { workDir: '\\\\server\\share' }; }, (s) => { s.dataDir = '\\\\server\\share'; }], // clean-ok: a made-up share
+  'recorder.minFreeGb': [(s) => { s.recorder = { minFreeGb: -1 }; }],
   'prot': [(s) => { s.web.prot = 1; }],
 };
 for (const [field, changes] of Object.entries(MISTAKES)) {

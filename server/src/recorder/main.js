@@ -1,4 +1,17 @@
 import { runWorker } from '../shared/worker.js';
+import { openLog } from '../shared/logger.js';
+import { Recorder } from './recorder.js';
 
-// Recording starts in the next milestone. For now this part only reports that it is alive.
-runWorker({ name: 'recorder' });
+let recorder;
+
+runWorker({
+  name: 'recorder',
+  async start({ config, log, tell }) {
+    recorder = new Recorder({ config, log, openLog: (part) => openLog(config, part) });
+    recorder.on('status', (status) => tell('web', 'cameras', status));
+    recorder.on('file', (file) => tell('indexer', 'file-finished', file));
+    await recorder.start();
+  },
+  onInterrupt: () => recorder?.interrupted(),
+  stop: () => recorder?.stop(),
+});
