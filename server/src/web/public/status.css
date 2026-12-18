@@ -46,7 +46,7 @@ tbody th, tbody td { border-block-start: 1px solid var(--border); }
 tbody th { font-weight: 600; overflow-wrap: anywhere; }
 td .state { margin: 0; }
 .cause { margin: 2px 0 0; font-size: 14px; color: var(--text-2); }
-td bdi { font-family: "IBM Plex Mono", Consolas, monospace; }
+td bdi { font-family: "IBM Plex Mono", Consolas, monospace; white-space: nowrap; }
 @media (max-width: 720px) {
   thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   table, tbody, tr, tbody th, td { display: block; }

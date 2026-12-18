@@ -78,7 +78,10 @@ function cameraRow(camera) {
   const look = lost ? 'unknown' : LOOK_OF_CAMERA[camera.state] ?? 'unknown';
   const word = lost ? 'unknown' : camera.state;
   const row = el('tr');
-  row.append(el('th', camera.name, { scope: 'row', dir: 'auto' }));
+  // The name may be in another language than the page, but it stays on the same side as its heading.
+  const title = el('th', undefined, { scope: 'row' });
+  title.append(el('bdi', camera.name));
+  row.append(title);
   const state = el('td', undefined, { class: 'main' });
   const line = el('p', undefined, { class: 'state', 'data-look': look });
   line.append(shape(look), el('span', t(`look.${word}`)));
@@ -89,7 +92,7 @@ function cameraRow(camera) {
   const values = {
     fps: el('bdi', number(camera.fps, 0), { dir: 'ltr' }),
     mbps: el('bdi', lost || camera.mbps === null ? '—' : `${number(camera.mbps, 1)} Mbps`, { dir: 'ltr' }),
-    lastData: el('span', lost || camera.lastDataMs === null ? '—' : ago(camera.lastDataMs)),
+    lastData: lost || camera.lastDataMs === null ? el('bdi', '—', { dir: 'ltr' }) : el('span', ago(camera.lastDataMs)),
     restarts: el('bdi', number(camera.restarts, 0), { dir: 'ltr' }),
   };
   for (const [key, value] of Object.entries(values)) {
