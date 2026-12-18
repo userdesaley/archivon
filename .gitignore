@@ -1,0 +1,7 @@
+node_modules/
+.dev-data/
+dist/
+*.log
+*.lock
+.env
+app.json

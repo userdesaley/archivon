@@ -1,0 +1,3 @@
+#!/bin/sh
+# Refuses a commit that contains passwords, real addresses or other private data.
+exec node "$(git rev-parse --show-toplevel)/scripts/check-clean.mjs" "$(git rev-parse --show-toplevel)" --staged
