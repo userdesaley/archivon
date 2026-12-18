@@ -226,6 +226,19 @@ describe('indexing and storage', { concurrency: 5 }, () => {
     for (const text of [/can not be used, files wait in/, /nothing is moved/]) assert.equal(c.lines.filter((l) => text.test(l)).length, 1, 'reported once');
   });
 
+  test('Archivon starts before the database does, as can happen when Windows starts', async (t) => {
+    const own = await startDatabase(t);
+    await own.stop();
+    const c = await create(t, { uri: own.uri('x') });
+    c.put(0);
+    await c.go();
+    await waitFor('the problem', () => c.indexer.status().problems.includes('database') && c.mover.status().problems.includes('database'), 30_000);
+    await wait(4000);                                            // some more failures
+    await own.start();
+    await c.stored(1, 30_000);
+    assert.deepEqual([c.indexer.status().problems, c.mover.status().problems], [[], []]);
+  });
+
   test('the storage folder is away for a while: files wait and then move', async (t) => {
     const c = await create(t);
     c.put(0);
@@ -267,6 +280,15 @@ describe('indexing and storage', { concurrency: 5 }, () => {
     await c.mover.stop();
     assert.equal(await c.db.countDocuments({ state: 'stored', work: { $exists: false } }), 8);
     assert.deepEqual(recordings(c.work), []);
+  });
+
+  test('a changed camera list reaches the database without any new file', async (t) => {
+    const c = await create(t);
+    await c.go();
+    const sources = c.db.db.collection('sources');
+    await waitFor('the camera', () => sources.findOne({ _id: c.camera.id }));
+    c.cameras([{ ...c.camera, name: 'New name', groups: ['secret'] }]);
+    await waitFor('the change', async () => { const s = await sources.findOne({ _id: c.camera.id }); return s.name === 'New name' && s.groups.includes('secret'); });
   });
 
   test('a name that exists is never overwritten', async (t) => {

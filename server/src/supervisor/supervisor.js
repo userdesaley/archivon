@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 export const DEFAULT_TIMING = {
   heartbeatMs: 5_000,                                // how often a worker reports
   silentMs: 15_000,                                  // silence after which it counts as frozen
+  startMs: 90_000,                                   // the same while it starts, which can be slow on a busy computer
   restartMs: [1_000, 2_000, 5_000, 10_000, 30_000],  // wait before each new try
   healthyMs: 5 * 60_000,                             // normal work after which the waits start again from the first
 };
@@ -130,7 +131,7 @@ export class Supervisor extends EventEmitter {
       if (!w.child || this.#stopped) continue;
       if (late) {
         w.lastSeen = now;
-      } else if (now - w.lastSeen > silentMs) {
+      } else if (now - w.lastSeen > (w.state === 'starting' ? Math.max(silentMs, this.#timing.startMs) : silentMs)) {
         this.#log.error({ worker: w.name, silentMs: now - w.lastSeen }, 'worker is frozen, ending it');
         w.lastSeen = now;
         w.child.kill('SIGKILL');

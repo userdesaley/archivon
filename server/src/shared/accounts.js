@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import bcrypt from 'bcryptjs';
 import { isDuplicate } from './database.js';
+import { Passwords } from './passwords.js';
 import { ADMINISTRATOR, FIRST_ROLES, PERMISSIONS } from './permissions.js';
 
 const MINUTE = 60_000;
@@ -33,7 +33,7 @@ function checkPassword(password) {
  * Passwords are kept as bcrypt hashes, and sessions as a hash of their key, so the database holds nothing to sign in with.
  */
 export class Accounts {
-  #db; #rules; #now; #cost; #cache = new Map(); #prepared = null; #noUser = null;
+  #db; #rules; #now; #cost; #cache = new Map(); #prepared = null; #noUser = null; #turn = Promise.resolve(); #passwords = new Passwords();
 
   constructor(db, { idleHours = 12, maxDays = 7, auditDays = 365, now = Date.now, cost = 12 } = {}) {
     this.#db = db; this.#now = now; this.#cost = cost;
@@ -57,8 +57,20 @@ export class Accounts {
 
   // --- signing in
 
+  /**
+   * Checks of passwords run one after another. Otherwise many people who sign in at the same moment, all with the
+   * right password, would look like somebody who is guessing. It costs nothing, because they share one thread anyway.
+   */
+  #inTurn(job) {
+    const result = this.#turn.then(job);
+    this.#turn = result.catch(() => {});
+    return result;
+  }
+
   /** Returns {token, user}. The same answer for an unknown name and a wrong password. */
-  async signIn({ username, password, ip }) {
+  signIn(who) { return this.#inTurn(() => this.#signIn(who)); }
+
+  async #signIn({ username, password, ip }) {
     if (typeof username !== 'string' || typeof password !== 'string') throw new AccountError('wrong-login');
     await this.#prepare();
     const name = normalName(username);
@@ -70,8 +82,8 @@ export class Accounts {
     }
     const user = await this.#db.users.findOne({ username: name });
     // An unknown name takes as long as a known one, so the time gives nothing away.
-    this.#noUser ??= bcrypt.hash(randomBytes(16).toString('hex'), this.#cost);
-    const right = await bcrypt.compare(password, user?.hash ?? await this.#noUser);
+    this.#noUser ??= this.#passwords.hash(randomBytes(16).toString('hex'), this.#cost);
+    const right = await this.#passwords.compare(password, user?.hash ?? await this.#noUser);
     if (!user || !right || user.disabled) {
       await this.audit({ action: 'sign-in-failed', username: name.slice(0, 64), ip });
       throw new AccountError('wrong-login');
@@ -187,7 +199,7 @@ export class Accounts {
     if (!NAME.test(normal)) throw new AccountError('bad-username');
     await this.#role(role);
     checkPassword(password);
-    const user = { _id: randomUUID(), username: normal, name: String(name ?? '').trim().slice(0, 80) || normal, role, hash: await bcrypt.hash(password, this.#cost), disabled: false, createdAt: new Date(this.#now()) };
+    const user = { _id: randomUUID(), username: normal, name: String(name ?? '').trim().slice(0, 80) || normal, role, hash: await this.#passwords.hash(password, this.#cost), disabled: false, createdAt: new Date(this.#now()) };
     try {
       await this.#db.users.insertOne(user);
     } catch (e) {
@@ -213,18 +225,20 @@ export class Accounts {
   async setPassword(username, password, by) {
     const user = await this.#user(username);
     checkPassword(password);
-    await this.#db.users.updateOne({ _id: user._id }, { $set: { hash: await bcrypt.hash(password, this.#cost) } });
+    await this.#db.users.updateOne({ _id: user._id }, { $set: { hash: await this.#passwords.hash(password, this.#cost) } });
     await this.#endSessions(user._id);
     await this.#db.throttle.deleteOne({ _id: `user:${sha(user.username)}` });
     await this.audit({ ...by, action: 'password-changed', detail: { user: user.username } });
   }
 
   /** A user changes their own password and must know the old one. Wrong tries count like those at the login. */
-  async changeOwnPassword(me, { before, after, ip }) {
+  changeOwnPassword(me, change) { return this.#inTurn(() => this.#changeOwnPassword(me, change)); }
+
+  async #changeOwnPassword(me, { before, after, ip }) {
     const waitMs = await this.#count([[`user:${sha(me.username)}`, FREE_TRIES]]);
     if (waitMs > 0) throw new AccountError('too-many-tries', { waitS: Math.ceil(waitMs / 1000) });
     const user = await this.#user(me.username);
-    if (!await bcrypt.compare(String(before ?? ''), user.hash)) throw new AccountError('wrong-password');
+    if (!await this.#passwords.compare(String(before ?? ''), user.hash)) throw new AccountError('wrong-password');
     await this.setPassword(me.username, after, { userId: me.id, username: me.username, ip });
   }
 

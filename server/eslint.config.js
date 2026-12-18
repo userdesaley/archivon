@@ -7,9 +7,9 @@ const rules = {
   'no-this-before-super': 'error', 'no-unused-private-class-members': 'error',
 };
 const names = (list) => Object.fromEntries(list.split(' ').map((n) => [n, 'readonly']));
-const common = 'console setTimeout clearTimeout setInterval clearInterval fetch AbortController AbortSignal URL performance';
+const common = 'console setTimeout clearTimeout setInterval clearInterval fetch AbortController AbortSignal URL performance WebSocket';
 
 export default [
-  { files: ['**/*.js', '**/*.mjs'], ignores: ['src/web/public/**'], languageOptions: { globals: names(`${common} process Buffer`) }, rules },
-  { files: ['src/web/public/**/*.js'], languageOptions: { globals: names(`${common} document localStorage matchMedia`) }, rules },
+  { files: ['**/*.js', '**/*.mjs'], languageOptions: { globals: names(`${common} process Buffer`) }, rules },
+  { ignores: ['public/**'] },
 ];

@@ -37,6 +37,16 @@ test('a frozen worker is ended and started again; the others are left alone', as
   assert.equal(get('good').restarts, 0);
 });
 
+test('a worker that starts slowly is left alone, but not for ever', async (t) => {
+  const patient = create(t, { slow: 'slow-start' }, { silentMs: 1000, startMs: 60_000 });
+  patient.s.start();
+  await patient.running('slow');
+  assert.equal(patient.get('slow').restarts, 0);
+  const strict = create(t, { slow: 'slow-start' }, { silentMs: 500, startMs: 1500 });
+  strict.s.start();
+  await waitFor('it to be ended', () => strict.get('slow').restarts > 0);
+});
+
 test('a worker that keeps failing is tried more and more slowly', async (t) => {
   const { s, get, waits } = create(t, { bad: 'crash' });
   s.start();

@@ -15,24 +15,41 @@ export const isDatabaseError = (e) => e instanceof MongoError && e.code !== DUPL
  *   locationId, relPath, folder   the place in the storage folder, reserved before the file is moved
  */
 export class Database {
-  #client; #prepared = null;
+  #uri; #client = null; #dead = false; #closed = false; #prepared = false;
 
-  constructor(uri) {
-    this.#client = new MongoClient(uri, {
-      appName: 'archivon', serverSelectionTimeoutMS: 3_000, connectTimeoutMS: 3_000, socketTimeoutMS: 60_000,
-      // An entry must be on disk before the working copy of its file is removed.
-      writeConcern: { w: 1, journal: true },
-    });
-    const db = this.#client.db();
-    this.recordings = db.collection('recordings');
-    this.sources = db.collection('sources');
-    this.locations = db.collection('locations');
-    for (const name of ['users', 'roles', 'sessions', 'audit', 'throttle']) this[name] = db.collection(name);
+  constructor(uri) { this.#uri = uri; }
+
+  /**
+   * The driver finds a database again that it has reached once. But when the very first attempt fails, for example
+   * because Windows started MongoDB later than Archivon, it gives up for good. Then a new client is needed.
+   */
+  #db() {
+    if (!this.#client || (this.#dead && !this.#closed)) {
+      const client = new MongoClient(this.#uri, {
+        appName: 'archivon', serverSelectionTimeoutMS: 3_000, connectTimeoutMS: 3_000, socketTimeoutMS: 60_000,
+        // An entry must be on disk before the working copy of its file is removed.
+        writeConcern: { w: 1, journal: true },
+      });
+      client.on('topologyClosed', () => { if (this.#client === client) this.#dead = true; });
+      this.#client = client;
+      this.#dead = false;
+    }
+    return this.#client.db();
   }
+
+  // Always ask for a collection again, and never keep one: it belongs to one client.
+  get recordings() { return this.#db().collection('recordings'); }
+  get sources() { return this.#db().collection('sources'); }
+  get locations() { return this.#db().collection('locations'); }
+  get users() { return this.#db().collection('users'); }
+  get roles() { return this.#db().collection('roles'); }
+  get sessions() { return this.#db().collection('sessions'); }
+  get audit() { return this.#db().collection('audit'); }
+  get throttle() { return this.#db().collection('throttle'); }
 
   /** Fails when the database can't be used. */
   async ready() {
-    if (this.#prepared) { await this.#client.db().command({ ping: 1 }); return; }
+    if (this.#prepared) { await this.#db().command({ ping: 1 }); return; }
     await this.recordings.createIndexes([
       { key: { origin: 1 }, unique: true },
       { key: { sourceId: 1, startUtc: 1 } },
@@ -45,5 +62,5 @@ export class Database {
     this.#prepared = true;
   }
 
-  close() { return this.#client.close(); }
+  async close() { this.#closed = true; await this.#client?.close(); }
 }

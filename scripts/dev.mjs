@@ -4,8 +4,10 @@ import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { dataDir as dir, dbPort as port, root } from './dev-env.mjs';
+import { buildUi } from './build-ui.mjs';
 import { findMongod, mongodArgs } from './mongod.mjs';
 
+buildUi();
 const file = path.join(dir, 'app.json');
 const folders = path.join(dir, 'locations.json');
 mkdirSync(path.join(dir, 'db'), { recursive: true });

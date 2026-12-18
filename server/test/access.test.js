@@ -134,6 +134,11 @@ describe('accounts and access', { concurrency: 4 }, () => {
     await c.accounts.addUser({ username: 'second', password: PASSWORD, role: 'user' });
     const burst = await Promise.allSettled(Array.from({ length: 30 }, (_, i) => c.sign('second', `burst-${i}`, '192.0.2.3')));
     assert.equal(burst.filter((r) => r.reason.code === 'wrong-login').length, 5, 'only five passwords were looked at');
+
+    // A shift change: everybody has the right password.
+    await c.accounts.addUser({ username: 'third', password: PASSWORD, role: 'user' });
+    const shift = await Promise.allSettled(Array.from({ length: 40 }, () => c.sign('third', PASSWORD, '192.0.2.5')));
+    assert.deepEqual(shift.filter((r) => r.status === 'rejected').map((r) => r.reason.code), []);
   });
 
   test('guessing many names from one computer is slowed down too, and unknown names behave like known ones', async (t) => {
@@ -236,8 +241,8 @@ describe('accounts and access', { concurrency: 4 }, () => {
     const file = path.join(dir, 'app.json');
     const uri = mongo.uri('command');
     writeFileSync(file, JSON.stringify({ ...settings(), database: { uri } }));
-    const run = async (args, input = '') => {
-      const child = spawn(process.execPath, [path.join(import.meta.dirname, '..', 'src', 'tools', 'users.js'), ...args], { windowsHide: true, env: { ...process.env, ARCHIVON_CONFIG: file, ARCHIVON_DATABASE: '' } });
+    const run = async (args, input = '', node = []) => {
+      const child = spawn(process.execPath, [...node, path.join(import.meta.dirname, '..', 'src', 'tools', 'users.js'), ...args], { windowsHide: true, env: { ...process.env, ARCHIVON_CONFIG: file, ARCHIVON_DATABASE: '' } });
       let out = '';
       child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { out += d; });
       child.stdin.end(input);
@@ -248,6 +253,11 @@ describe('accounts and access', { concurrency: 4 }, () => {
     assert.equal(first.exit, 0, first.out);
     assert.match(first.out, /Added boss as administrator/);
     assert.ok(!first.out.includes('made-up'), first.out);
+    // At a terminal every key is shown while typing, except for a password.
+    const typed = await run(['add'], 'typed-name\ruser\rhidden-made-up\rhidden-made-up\r', ['--import', new URL('fixtures/like-a-terminal.js', import.meta.url).href]);
+    assert.equal(typed.exit, 0, typed.out);
+    assert.match(typed.out, /typed-name[\s\S]*user[\s\S]*Added typed-name as user/);
+    assert.ok(!/hidden|made-up/.test(typed.out), JSON.stringify(typed.out));
     assert.match((await run(['add', 'kid', 'user'], 'short\nshort\n')).out, /at least 10/);
     assert.equal((await run(['add', 'kid', 'user'], 'made-up-for-kid\nmade-up-for-kid\n')).exit, 0);
     assert.equal((await run(['groups', 'user', 'north,south'])).exit, 0);

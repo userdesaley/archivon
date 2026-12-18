@@ -116,6 +116,7 @@ export class Indexer extends EventEmitter {
     await this.#db.ready();
     if (this.#problems.has('database')) this.#log.info('the database can be used again');
     this.#problem('database', false);
+    await this.#readCameras();                                   // also without new files: a changed group is a changed permission
     if (!fresh.length) return;
 
     let ffprobe;
@@ -127,7 +128,6 @@ export class Indexer extends EventEmitter {
       this.#problem('ffprobe-missing', true);
       return;
     }
-    await this.#readCameras();
     const known = new Map();
     for (let i = 0; i < fresh.length; i += 1000) {
       const some = fresh.slice(i, i + 1000).map((f) => f.origin);

@@ -2,7 +2,7 @@
 
 Archivon records many camera streams around the clock and plays them back in the browser. It runs on Windows as one service. The interface is in Hebrew and English.
 
-> **Early development.** Archivon records UDP cameras, enters every file in a database, and moves it to a storage folder. It can't play recordings yet.
+> **Early development.** Archivon records UDP cameras, stores the recordings, and plays them back after signing in. The screens for managing users, cameras and storage are still missing; files and commands do that for now.
 
 ## What it will and will not do
 
@@ -17,15 +17,21 @@ You need Windows, Node.js 22.13 or later, FFmpeg in a folder of `PATH`, and Mong
 
 ```
 cd server
-npm ci
+npm run setup
 npm run dev
 ```
 
-Open http://127.0.0.1:8480. Press Ctrl+C to stop.
+In a second window, add the first administrator. The password is asked for and not shown:
+
+```
+npm run users -- add
+```
+
+Then open http://127.0.0.1:8480 and sign in. Press Ctrl+C in the first window to stop.
 
 The first run creates `.dev-data/` with the settings file, the logs, the recordings and a small database of its own. Git ignores that folder. The development start never uses a MongoDB service that runs on this computer.
 
-There is no login yet, so Archivon accepts connections from the same computer only.
+Archivon accepts connections from the same computer only, because without HTTPS a password could be read on the network.
 
 ### Try it without cameras
 
@@ -36,6 +42,20 @@ npm run fake-cameras
 ```
 
 This starts three made-up cameras that send only inside your computer, and writes them to the camera file if there is none. Type 1, 2 or 3 and Enter to stop or start one, and watch its state on the page.
+
+## Users
+
+| Command, after `npm run users --` | Does |
+|---|---|
+| `add [name] [role]` | Adds a user. The first one becomes an administrator |
+| `list` | Shows users and roles |
+| `password <name>` | Sets a new password and ends the sessions of this user |
+| `role <name> <role>` | `administrator`, `superuser` or `user` |
+| `disable <name>`, `enable <name>` | |
+| `groups <role> <a,b>` or `all` | Lets a role see only the cameras of these groups |
+| `audit [count]` | Shows the latest entries of the audit log: signing in, failed tries, changes to users, and who played what |
+
+A user must sign in again after 12 hours without use, and after 7 days in any case. After 5 wrong passwords for a name, or 20 from one computer, the next try has to wait, longer each time.
 
 ## Cameras
 
@@ -66,6 +86,7 @@ Cameras are listed in `sources.json` in the data folder:
 | `networkCard` | Multicast only: the address of the network card that receives the stream. Without it Windows chooses |
 | `audio` | `true` records sound too. Default: `false` |
 | `enabled` | `false` stops recording this camera. Default: `true` |
+| `groups` | A list such as `["north"]`. Roles can be limited to groups |
 | `location` | The `id` of a storage folder. Without it the default folder is used |
 | `preset` | `lan` tries again after 5 seconds without data, `wan` after 15. Default: `lan` |
 
@@ -110,6 +131,9 @@ A file is called, for example, `gate-north\2026-12-18\gate-north_20261218T213000
 | `recorder.workDir` | Where recordings are written. It must be on this computer |
 | `recorder.minFreeGb` | Below this much free space, recording pauses. It continues by itself when there is space again. Nothing is copied to a storage folder with less free space either |
 | `database.uri` | The database, such as `mongodb://127.0.0.1:27017/archivon`. `null`: files stay in the working folder |
+| `access.idleHours`, `access.maxDays` | When a user must sign in again |
+| `access.auditPlayback` | `false`: don't note who played what |
+| `access.auditDays` | How long the audit log is kept |
 | `storage.checkHours` | How often the storage folders are compared with the database |
 | `storage.missingEntryDays` | After this many days the database entry of a missing file is removed. `0` keeps it |
 
@@ -117,8 +141,10 @@ A file is called, for example, `gate-north\2026-12-18\gate-north_20261218T213000
 
 | Command, in `server/` | Does |
 |---|---|
-| `npm test` | Runs all tests, in about two minutes. They start small databases of their own. Use PowerShell or Command Prompt: some terminals block Ctrl+C, and one check is then skipped |
+| `npm test` | Runs all tests, in about three minutes. They start small databases of their own. Use PowerShell or Command Prompt: some terminals block Ctrl+C, and one check is then skipped |
 | `node test/soak.mjs 30 10` | Records 30 made-up cameras for 10 minutes, checks that nothing is missing in the storage folder, and measures the load |
+| `npm run test:browsers` | Signs in, searches and plays in hidden Chrome, Edge and Firefox windows, in about seven minutes |
+| `node test/soak.mjs 30 5 25` | The same with 25 viewers |
 | `npm run lint` | Looks for mistakes in the code |
 | `npm run check-clean` | Looks for passwords, real addresses and other things that must not be published |
 
@@ -137,7 +163,9 @@ A supervisor starts four separate programs, so a problem in one does not stop th
 | `recorder` | Records the sources, with one FFmpeg for each |
 | `indexer` | Checks finished files and enters them in the database. Damaged ones are put aside and kept |
 | `mover` | Moves files to the storage folders and watches those folders. It is separate, because a dead network server can hold up every file operation of a program |
-| `web` | Serves the interface |
+| `web` | Serves the interface, checks every request, and delivers the recordings |
+
+The interface is in `ui/`, written with Vue. `npm run dev` builds it into `server/public/` when something changed.
 
 ## Licence
 

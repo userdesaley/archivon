@@ -1,8 +1,11 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import express from 'express';
+import { pipeline } from 'node:stream/promises';
 import { BRAND_DIR } from '../shared/paths.js';
 import { liveStatus } from './live.js';
+import { Files, readRangeHeader } from './files.js';
+import { playlist, readRange, Recordings } from './recordings.js';
 import { statusFor } from './status.js';
 
 const json = express.json({ limit: '10kb' });
@@ -12,6 +15,30 @@ const body = (req, res) => new Promise((resolve, reject) => { json(req, res, (e)
 export function routes(c) {
   const brand = JSON.parse(readFileSync(path.join(BRAND_DIR, 'brand.json'), 'utf8'));
   const live = liveStatus(c);
+  const recordings = new Recordings(c.db);
+  const files = new Files({
+    db: c.db, config: c.config, timing: c.fileTiming,
+    locationStates: () => new Map((c.getState().reports.storage?.locations ?? []).map((l) => [l.id, l.state])),
+  });
+  const played = new Map();                                      // what was noted in the audit log a moment ago
+
+  /** The camera and range of a request, or an answer that says what is wrong. */
+  async function asked(req, res) {
+    const range = readRange(req.query);
+    if (range.error) { res.status(400).json({ error: range.error }); return null; }
+    const camera = await recordings.camera(req.user, req.query.camera);
+    if (!camera) { res.status(404).json({ error: 'not-found' }); return null; }
+    return { camera, ...range };
+  }
+  async function notePlayback(req, { camera, from, to }) {
+    if (!c.config.access.auditPlayback) return;
+    const now = Date.now();
+    const key = `${req.user.id} ${camera.id} ${from} ${to}`;
+    for (const [k, at] of played) if (now - at > 10 * 60_000) played.delete(k);
+    if (played.has(key)) return;                                 // the same search, opened again
+    played.set(key, now);
+    await c.accounts.audit({ action: 'playback', userId: req.user.id, username: req.user.username, ip: c.ip(req), detail: { camera: camera.name, cameraId: camera.id, from: new Date(from), to: new Date(to) } });
+  }
   return [
     { method: 'get', path: '/health', access: 'public', handle: (req, res) => { res.json({ status: 'running' }); } },
     { method: 'get', path: '/api/brand', access: 'public', handle: (req, res) => { res.json({ name: brand.name }); } },
@@ -34,6 +61,36 @@ export function routes(c) {
       await c.accounts.changeOwnPassword(req.user, { before, after, ip: c.ip(req) });
       c.setCookie(res, null);
       res.json({});
+    } },
+
+    { method: 'get', path: '/api/cameras', access: 'playback.view', async handle(req, res) { res.json({ cameras: await recordings.cameras(req.user) }); } },
+    { method: 'get', path: '/api/recordings', access: 'playback.view', async handle(req, res) {
+      const a = await asked(req, res);
+      if (!a) return;
+      const asOf = Date.now();
+      const status = c.getState().reports.cameras?.cameras.find((x) => x.id === a.camera.id);
+      res.json({ ...a, asOf, segments: await recordings.find(a.camera.id, a.from, a.to, asOf), writingSince: status?.writingSinceMs ?? null });
+    } },
+    { method: 'get', path: '/api/playlist.m3u8', access: 'playback.view', async handle(req, res) {
+      const a = await asked(req, res);
+      if (!a) return;
+      const asOf = Number(req.query.asOf) || Date.now();
+      const segments = await recordings.find(a.camera.id, a.from, a.to, asOf);
+      await notePlayback(req, a);
+      res.type('application/vnd.apple.mpegurl').set('Cache-Control', 'no-store').send(playlist(segments, new Set(String(req.query.skip ?? '').split(','))));
+    } },
+    { method: 'get', path: '/api/segment/:id.ts', access: 'playback.view', async handle(req, res) {
+      const entry = await files.entry(req.params.id);
+      if (!entry || !await recordings.camera(req.user, entry.sourceId)) { res.status(404).json({ error: 'not-found' }); return; }
+      const file = await files.open(req.params.id);
+      if (!file) { res.status(404).json({ error: 'not-found' }); return; }
+      const part = readRangeHeader(req.headers.range, file.size);
+      res.set({ 'Content-Type': 'video/mp2t', 'Cache-Control': 'private, no-store', 'Accept-Ranges': 'bytes' });
+      if (part === false || file.size === 0) { file.close(); res.status(416).set('Content-Range', `bytes */${file.size}`).end(); return; }
+      const { from, to } = part ?? { from: 0, to: file.size - 1 };
+      if (part) res.status(206).set('Content-Range', `bytes ${from}-${to}/${file.size}`);
+      res.set('Content-Length', String(to - from + 1));
+      try { await pipeline(file.read(from, to), res); } catch { res.destroy(); } finally { file.close(); }   // the browser left, or the folder stopped answering
     } },
 
     { method: 'get', path: '/api/status', access: 'health.view', handle: (req, res) => { res.json(statusFor(req.user, c.getState())); } },

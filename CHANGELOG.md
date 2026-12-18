@@ -10,4 +10,8 @@
 - An indexer that checks every finished file and enters it in MongoDB, and puts damaged files aside.
 - A mover that takes files to local or network storage folders, continues after any interruption, and marks files that an outside cleanup tool deleted.
 - Space, daily volume and days until full for every storage folder on the status page.
+- Login, roles with permissions, camera groups, and an audit log. Users are managed with a command for now.
+- Playback in the browser: search, a timeline that shows gaps, damaged and deleted files, speeds from 0.5× to 16×, and keyboard shortcuts.
+- Fixed: when Archivon started before MongoDB, files were not entered until the next start.
+- Fixed: on a very busy computer a part could be ended as frozen while it was still starting.
 - A template for a Windows service. It is not used or tested yet.

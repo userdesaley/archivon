@@ -3,6 +3,7 @@ import express from 'express';
 import { AccountError } from '../shared/accounts.js';
 import { isDatabaseError } from '../shared/database.js';
 import { BRAND_DIR, ROOT } from '../shared/paths.js';
+import { FileError } from './files.js';
 import { routes } from './routes.js';
 
 export const PUBLIC_DIR = path.join(ROOT, 'server', 'public');
@@ -21,7 +22,7 @@ export class Refusal extends Error {
 const tokenOf = (req) => req.headers.cookie?.split(';').map((c) => c.trim()).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
 
 /** `getState` gives {parts, reports}: what the supervisor and the other parts said last. */
-export function createApp({ basePath, accounts, db, config, getState, log }) {
+export function createApp({ basePath, accounts, db, config, getState, log, fileTiming }) {
   const app = express();
   app.disable('x-powered-by');
   app.use((req, res, next) => {
@@ -32,7 +33,7 @@ export function createApp({ basePath, accounts, db, config, getState, log }) {
   });
 
   const context = {
-    accounts, db, config, getState, log,
+    accounts, db, config, getState, log, fileTiming,
     ip: (req) => req.socket.remoteAddress ?? '',
     token: tokenOf,
     setCookie(res, token) {
@@ -72,7 +73,7 @@ export function createApp({ basePath, accounts, db, config, getState, log }) {
     if (res.headersSent) { res.destroy(); return; }
     let status = 500;
     let body = { error: 'failed' };
-    if (err instanceof Refusal) [status, body] = [err.status, { error: err.code }];
+    if (err instanceof Refusal || err instanceof FileError) [status, body] = [err.status, { error: err.code }];
     else if (err instanceof AccountError) [status, body] = [err.code === 'too-many-tries' ? 429 : 400, { error: err.code, waitS: err.waitS }];
     else if (isDatabaseError(err)) [status, body] = [503, { error: 'database' }];
     else if (err.status >= 400 && err.status < 500) [status, body] = [err.status, { error: 'bad-request' }];

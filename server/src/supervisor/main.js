@@ -9,12 +9,13 @@ import { Supervisor } from './supervisor.js';
 const EXIT = { config: 2, alreadyRunning: 3 };
 const entry = (part) => path.join(import.meta.dirname, '..', part, 'main.js');
 
+const MORE_THREADS = { UV_THREADPOOL_SIZE: '16' };
 const WORKERS = [
   { name: 'recorder', entry: entry('recorder'), stopMs: 20_000 },
   { name: 'indexer', entry: entry('indexer'), stopMs: 20_000 },
-  // A dead server holds up each file operation for about 21 seconds. With more threads the other folders go on.
-  { name: 'mover', entry: entry('mover'), stopMs: 20_000, env: { UV_THREADPOOL_SIZE: '16' } },
-  { name: 'web', entry: entry('web'), stopMs: 5_000, wantsStatus: true },
+  // A dead server holds up each file operation for about 21 seconds. With more threads the rest goes on.
+  { name: 'mover', entry: entry('mover'), stopMs: 20_000, env: MORE_THREADS },
+  { name: 'web', entry: entry('web'), stopMs: 5_000, wantsStatus: true, env: MORE_THREADS },
 ];
 // The recorder finishes its open files, the indexer enters them, and the mover ends the copies it began.
 const STOP_ORDER = ['web', 'recorder', 'indexer', 'mover'];

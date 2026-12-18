@@ -1,5 +1,6 @@
 // Manages users from the command line, until the screens for it exist.
 import { createInterface } from 'node:readline';
+import { Writable } from 'node:stream';
 import { AccountError, Accounts } from '../shared/accounts.js';
 import { ConfigError, loadConfig } from '../shared/config.js';
 import { Database, isDatabaseError } from '../shared/database.js';
@@ -20,31 +21,37 @@ const SAY = {
   'last-administrator': 'This is the last active administrator. Add another one first.', 'administrator-fixed': 'The role administrator always sees everything.',
 };
 
-const typed = [];
-let rl;
+const waiting = [];
+const lines = [];
+let keyboard = null;
 let hidden = false;
-/** Asks one question. A password is not shown, and is read from the keyboard or a pipe only, never from the command line. */
+
+/** Asks one question. A password comes from the keyboard or a pipe only, never from the command line, and is not shown. */
 function ask(question, secret = false) {
-  if (!rl) {
-    rl = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY });
-    const write = rl._writeToOutput?.bind(rl);
-    if (process.stdin.isTTY) rl._writeToOutput = (s) => { if (!hidden) write(s); };
-    rl.on('line', (line) => { const next = typed.shift(); if (next) next(line); else lines.push(line); });
-    rl.on('close', () => { for (const next of typed.splice(0)) next(null); });
+  if (!keyboard) {
+    // Everything the terminal shows while somebody types goes through here, so this is the place to leave it out.
+    const screen = new Writable({ write(chunk, _, done) { if (!hidden) process.stdout.write(chunk); done(); } });
+    keyboard = createInterface({ input: process.stdin, output: screen, terminal: process.stdin.isTTY ?? false, historySize: 0 });
+    // What is typed before the next question appears could be a password, so it is not shown.
+    keyboard.on('line', (line) => { hidden = true; const next = waiting.shift(); if (next) next(line); else lines.push(line); });
+    keyboard.on('close', () => { for (const next of waiting.splice(0)) next(null); });
+    keyboard.on('SIGINT', () => keyboard.close());
   }
   process.stdout.write(question);
+  hidden = secret;
   return new Promise((resolve) => {
-    const done = (line) => {
-      hidden = false;
+    const answer = (line) => {
+      hidden = true;
       if (secret) process.stdout.write('\n');
       if (line === null) { console.error('Stopped.'); process.exit(1); }
       resolve(line);
     };
-    hidden = secret;
-    if (lines.length) done(lines.shift()); else typed.push(done);
+    if (lines.length) {
+      if (!secret) process.stdout.write(`${lines[0]}\n`);
+      answer(lines.shift());
+    } else waiting.push(answer);
   });
 }
-const lines = [];
 
 async function newPassword() {
   for (;;) {

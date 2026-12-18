@@ -1,15 +1,16 @@
-// A long run with many made-up cameras: node test/soak.mjs [cameras] [minutes]
+// A long run with many made-up cameras: node test/soak.mjs [cameras] [minutes] [viewers]
 // Checks that no minute is missing in the storage folder, and measures what Archivon costs. Not part of "npm test".
 import { execFile, spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { cpus, tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { MongoClient } from 'mongodb';
-import { camera, freePort, freeUdpPort, pictures, press, recordings, runArchivon, settings, startDatabase, waitFor, watchStatus } from './helpers.js';
+import { camera, freePort, freeUdpPort, pictures, press, recordings, runArchivon, settings, signIn, startDatabase, waitFor, watchStatus, ADMIN } from './helpers.js';
 
 const count = Number(process.argv[2] ?? 30);
 const minutes = Number(process.argv[3] ?? 10);
+const viewers = Number(process.argv[4] ?? 0);
 const run = promisify(execFile);
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const after = [];
@@ -44,6 +45,59 @@ await waitFor('all cameras to record', async () => {
 }, 180_000);
 console.log(`all ${count} cameras record after ${((Date.now() - begun) / 1000).toFixed(0)} s`);
 
+// --- people who watch an hour of older recordings, each with a session of their own, at different speeds
+const RATES = [1, 1, 1, 1, 1, 1, 2, 4, 8, 16];
+const watching = { stop: false, files: 0, bytes: 0, slowest: 0, late: 0, errors: [] };
+async function prepareHour() {
+  const t0 = Math.floor(Date.now() / 60_000) * 60_000 - 26 * 3_600_000;
+  const minute = path.join(dir, 'minute.ts');
+  await run('ffmpeg', ['-loglevel', 'error', '-stream_loop', '-1', '-i', video, '-t', '60', '-c', 'copy', '-f', 'mpegts', minute], { windowsHide: true });
+  mkdirSync(path.join(root, 'old'), { recursive: true });
+  const client = new MongoClient(db.uri('soak'));
+  await client.db().collection('sources').insertOne({ _id: 'old', slug: 'old', name: 'Older recordings', groups: [] });
+  const entries = Array.from({ length: 60 }, (_, i) => {
+    copyFileSync(minute, path.join(root, 'old', `${i}.ts`));
+    return { origin: `old/${i}`, sourceId: 'old', slug: 'old', state: 'stored', startUtc: new Date(t0 + i * 60_000), endUtc: new Date(t0 + (i + 1) * 60_000), durationMs: 60_000, size: statSync(minute).size, enteredAt: new Date(t0), localDate: 'old', locationId: '00000000-0000-4000-8000-00000000000a', folder: 'old', relPath: `old/${i}.ts` };
+  });
+  await client.db().collection('recordings').insertMany(entries);
+  await client.close();
+  return t0;
+}
+async function view(t0, n) {
+  const url = `http://127.0.0.1:${port}/`;
+  const cookie = await signIn(url, ADMIN);
+  const get = async (p) => { const res = await fetch(url + p, { headers: { cookie } }); if (!res.ok) throw new Error(`${p.slice(0, 20)}: ${res.status}`); return res; };
+  const live = new AbortController();
+  fetch(`${url}api/status/live`, { headers: { cookie }, signal: live.signal }).then(async (res) => { for await (const c of res.body) void c; }).catch(() => {});
+  const rate = RATES[n % RATES.length];
+  while (!watching.stop) {
+    const q = `camera=old&from=${t0}&to=${t0 + 3_600_000}`;
+    const { asOf } = await (await get(`api/recordings?${q}`)).json();
+    const ids = [...(await (await get(`api/playlist.m3u8?${q}&asOf=${asOf}`)).text()).matchAll(/segment\/\S+/g)].map((m) => m[0]);
+    const begin = Date.now();
+    for (const [i, id] of ids.entries()) {
+      if (watching.stop) break;
+      // A player loads one file ahead. Each file must be there before the one before it has been played.
+      const due = begin + 3_000 + (i * 60_000) / rate;
+      const early = due - 60_000 / rate - Date.now();
+      if (early > 0) await wait(Math.min(early, 500 + Math.random() * 200));
+      while (due - 60_000 / rate > Date.now() && !watching.stop) await wait(200);
+      const s = Date.now();
+      const { length } = await (await get(`api/${id}`)).arrayBuffer().then((b) => ({ length: b.byteLength }));
+      const ms = Date.now() - s;
+      watching.files += 1; watching.bytes += length; watching.slowest = Math.max(watching.slowest, ms);
+      if (Date.now() > due) watching.late += 1;
+    }
+  }
+  live.abort();
+}
+let people = [];
+if (viewers) {
+  const t0 = await prepareHour();
+  people = Array.from({ length: viewers }, (_, n) => view(t0, n).catch((e) => watching.errors.push(e.message)));
+  await waitFor('everybody to watch', () => watching.files >= viewers || watching.errors.length);
+}
+
 /** Processor seconds and memory of these programs. */
 async function usage(pids) {
   const { stdout } = await run('powershell.exe', ['-NoProfile', '-Command', `Get-Process -Id ${pids.join(',')} | ForEach-Object { "$($_.Id) $($_.TotalProcessorTime.TotalSeconds) $($_.WorkingSet64) $($_.PrivateMemorySize64)" }`], { windowsHide: true });
@@ -69,6 +123,9 @@ while (Date.now() - at < minutes * 60_000) {
 }
 const last = await Promise.all([usage(ffmpegs), usage(nodes)]);
 const seconds = (Date.now() - at) / 1000;
+watching.stop = true;
+await Promise.all(people);
+if (viewers) console.log(`${viewers} viewers loaded ${watching.files} files, ${((watching.bytes * 8) / 1e6 / seconds).toFixed(0)} Mbps; the slowest file took ${watching.slowest} ms, ${watching.late} came too late, errors: ${watching.errors.join(', ') || 'none'}`);
 const percent = (i) => ((last[i].cpu - first[i].cpu) / seconds) * 100;
 console.log(`FFmpeg: ${percent(0).toFixed(1)} % of one core for all, ${(last[0].privateMB / count).toFixed(0)} MB private and ${(last[0].workingMB / count).toFixed(0)} MB working memory each`);
 console.log(`Archivon's own programs: ${percent(1).toFixed(1)} % of one core, ${last[1].privateMB.toFixed(0)} MB (at the start ${first[1].privateMB.toFixed(0)} MB); this computer has ${cpus().length} cores`);
@@ -80,7 +137,7 @@ console.log(`stopped with code ${await app.ended} after ${((Date.now() - stopAt)
 for (const s of senders) s.kill();
 
 const client = new MongoClient(db.uri('soak'));
-const entries = await client.db().collection('recordings').find().toArray();
+const entries = await client.db().collection('recordings').find({ sourceId: { $ne: 'old' } }).toArray();
 await client.close();
 const told = entries.map((e) => ({ slug: e.slug, startMs: e.startUtc.getTime(), endMs: e.endUtc.getTime(), file: path.join(root, e.relPath ?? 'not moved') }));
 console.log(`entries: ${entries.length}, stored: ${entries.filter((e) => e.state === 'stored' && !e.work).length}, left in the working folder: ${recordings(path.join(dir, 'work')).length}`);

@@ -7,7 +7,8 @@ if (fault === 'crash') process.exit(7);
 
 runWorker({
   name,
-  start() {
+  async start() {
+    if (fault === 'slow-start') await new Promise((resolve) => { setTimeout(resolve, 3000); });
     if (fault === 'freeze') setTimeout(() => { for (;;); }, 300);
   },
   stop() {
