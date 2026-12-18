@@ -6,7 +6,7 @@ import { cpus, tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { MongoClient } from 'mongodb';
-import { camera, freePort, freeUdpPort, pictures, press, recordings, runArchivon, settings, startDatabase, waitFor } from './helpers.js';
+import { camera, freePort, freeUdpPort, pictures, press, recordings, runArchivon, settings, startDatabase, waitFor, watchStatus } from './helpers.js';
 
 const count = Number(process.argv[2] ?? 30);
 const minutes = Number(process.argv[3] ?? 10);
@@ -35,7 +35,7 @@ const port = await freePort();
 const file = path.join(dir, 'app.json');
 writeFileSync(file, JSON.stringify({ ...settings({ web: { port } }), database: { uri: db.uri('soak') } }));
 const app = runArchivon(t, file);
-const health = async () => { try { return await (await fetch(`http://127.0.0.1:${port}/health`)).json(); } catch { return null; } };
+const health = await watchStatus(`http://127.0.0.1:${port}/`, db.uri('soak'));
 
 const begun = Date.now();
 await waitFor('all cameras to record', async () => {
@@ -60,7 +60,7 @@ let oldest = 0;
 while (Date.now() - at < minutes * 60_000) {
   await wait(5000);
   const now = await health();
-  for (const c of now?.recording.cameras ?? []) if (c.state !== 'healthy') bad.add(`${c.slug} ${c.state}`);
+  for (const c of now?.recording.cameras ?? []) if (c.state !== 'healthy') bad.add(`${c.name} ${c.state}`);
   if (!now) bad.add('no answer from the page');
   for (const l of now?.storage.locations ?? []) if (l.state !== 'ok') bad.add(`storage ${l.state}`);
   for (const p of now?.storage.problems ?? []) bad.add(p);

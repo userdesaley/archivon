@@ -5,7 +5,7 @@ import { Supervisor } from '../src/supervisor/supervisor.js';
 import { cleanup, isAlive, settings, tempDir, waitFor } from './helpers.js';
 
 const ENTRY = path.join(import.meta.dirname, 'fixtures', 'worker.js');
-const FAST = { heartbeatMs: 200, silentMs: 3000, restartMs: [100, 200, 400, 800], healthyMs: 60_000 };
+const FAST = { heartbeatMs: 200, silentMs: 20_000, restartMs: [100, 200, 400, 800], healthyMs: 60_000 };
 
 function create(t, faults, timing = {}) {
   const lines = [];

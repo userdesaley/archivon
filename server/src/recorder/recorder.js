@@ -68,9 +68,10 @@ export class Recorder extends EventEmitter {
       problems: [...this.#problems],
       cameras: this.#list.items.map((s) => {
         const entry = this.#cameras.get(s.id);
-        if (entry) return entry.camera.status(now);
+        const who = { id: s.id, groups: s.groups };
+        if (entry) return { ...who, ...entry.camera.status(now) };
         const state = !s.enabled ? 'off' : this.#paused ? 'paused' : 'unknown';
-        return { slug: s.slug, name: s.name, pid: null, state, cause: state === 'paused' ? 'disk-full' : null, fps: null, mbps: null, lastDataMs: null, restarts: 0, nextTryMs: null };
+        return { ...who, slug: s.slug, name: s.name, pid: null, writingSinceMs: null, state, cause: state === 'paused' ? 'disk-full' : null, fps: null, mbps: null, lastDataMs: null, restarts: 0, nextTryMs: null };
       }),
     };
   }
@@ -153,8 +154,8 @@ export class Recorder extends EventEmitter {
   async #match() {
     const wanted = new Map(this.#ffmpeg && this.#paused === false && !this.#stopping
       ? this.#list.items.filter((s) => s.enabled).map((s) => [s.id, s]) : []);
-    // Where the files go afterwards does not matter for the recording.
-    const key = (s) => `${this.#renew} ${JSON.stringify(s && { ...s, location: undefined })}`;
+    // Where the files go afterwards, and who may see them, does not matter for the recording.
+    const key = (s) => `${this.#renew} ${JSON.stringify(s && { ...s, location: undefined, groups: undefined })}`;
     const gone = [...this.#cameras].filter(([id, c]) => c.key !== key(wanted.get(id)));
     // All old ones end first, because a new one may need the port of an old one.
     await Promise.all(gone.map(([, c]) => c.camera.stop()));

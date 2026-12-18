@@ -67,12 +67,13 @@ test('start, recover, refuse a second copy, and stop with Ctrl+C', async (t) => 
 
 test('when the supervisor is killed, its workers stop and a new start works', async (t) => {
   const dir = tempDir(t);
-  const app = await startArchivon(t, dir);
+  const database = (await startDatabase(t)).uri('app');
+  const app = await startArchivon(t, dir, undefined, { database });
   const pids = app.first.parts.map((p) => p.pid);
   app.child.kill('SIGKILL');
   await app.ended;
   await waitFor('the workers to stop', () => !pids.some(isAlive), 5000);
-  const again = await startArchivon(t, dir);
+  const again = await startArchivon(t, dir, undefined, { database });
   assert.equal(again.first.status, 'ok');
   await press('break', again.child.pid);
   assert.equal(await again.ended, 0);
@@ -137,7 +138,7 @@ test('cameras record in the real program: the recorder is killed, and later Ctrl
   const entries = await client.db().collection('recordings').find().toArray();
   await client.close();
   const files = [...recordings(path.join(dir, 'work')), ...recordings(root)].sort();
-  assert.equal(files.length, 4);
+  assert.ok(files.length >= 4, `${files.length} files`);         // more when a minute ended meanwhile
   for (const f of files) assert.ok(await pictures(f) > 0, `${f} can not be read`);
   assert.deepEqual(entries.map((e) => (e.state === 'stored' ? path.join(root, e.relPath) : path.join(dir, 'work', e.origin))).sort(), files);
   assert.ok(entries.every((e) => sources.some((x) => x.id === e.sourceId)));

@@ -8,9 +8,9 @@ const schema = z.strictObject({
   // A relative path starts at the folder of the settings file.
   dataDir: z.string().min(1),
   web: z.strictObject({
-    // There is no login yet, so nobody else on the network may reach this page.
+    // Without HTTPS a password could be read on the network, so only this computer may connect.
     host: z.string().refine((h) => LOOPBACK.includes(h), {
-      error: `only this computer is allowed until login exists; use ${LOOPBACK[0]}`,
+      error: `only this computer is allowed until HTTPS can be set up; use ${LOOPBACK[0]}`,
     }),
     port: z.int().min(1).max(65535),
     basePath: z.string().regex(/^\/(?:[\w-]+\/)*$/, { error: 'must start and end with "/", for example "/" or "/nvr/"' }),
@@ -38,6 +38,14 @@ const schema = z.strictObject({
     checkHours: z.number().min(0.01).max(168).default(6),
     // After this many days the database entry of a missing file is removed. Never a file. 0: keep it.
     missingEntryDays: z.int().min(0).max(3650).default(30),
+  }).prefault({}),
+  access: z.strictObject({
+    // A user must sign in again after this many hours without use, and after this many days in any case.
+    idleHours: z.number().min(0.1).max(720).default(12),
+    maxDays: z.number().min(0.1).max(90).default(7),
+    auditDays: z.int().min(1).max(3650).default(365),
+    // Note in the audit log who played which camera and time.
+    auditPlayback: z.boolean().default(true),
   }).prefault({}),
 });
 

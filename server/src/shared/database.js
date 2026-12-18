@@ -27,6 +27,7 @@ export class Database {
     this.recordings = db.collection('recordings');
     this.sources = db.collection('sources');
     this.locations = db.collection('locations');
+    for (const name of ['users', 'roles', 'sessions', 'audit', 'throttle']) this[name] = db.collection(name);
   }
 
   /** Fails when the database can't be used. */

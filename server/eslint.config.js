@@ -7,7 +7,7 @@ const rules = {
   'no-this-before-super': 'error', 'no-unused-private-class-members': 'error',
 };
 const names = (list) => Object.fromEntries(list.split(' ').map((n) => [n, 'readonly']));
-const common = 'console setTimeout clearTimeout setInterval clearInterval fetch AbortSignal URL';
+const common = 'console setTimeout clearTimeout setInterval clearInterval fetch AbortController AbortSignal URL performance';
 
 export default [
   { files: ['**/*.js', '**/*.mjs'], ignores: ['src/web/public/**'], languageOptions: { globals: names(`${common} process Buffer`) }, rules },

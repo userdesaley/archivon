@@ -1,0 +1,257 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import bcrypt from 'bcryptjs';
+import { isDuplicate } from './database.js';
+import { ADMINISTRATOR, FIRST_ROLES, PERMISSIONS } from './permissions.js';
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const FREE_TRIES = 5;                                           // for one user name
+const FREE_TRIES_IP = 20;                                       // for one computer, which several people may use
+const WINDOW = 15 * MINUTE;
+const FIRST_WAIT = MINUTE;
+const LONGEST_WAIT = HOUR;
+const CACHE_MS = 3_000;                                          // a change by the users command counts after this time
+const OFFLINE_MS = 15 * MINUTE;                                  // how long a session stays valid while the database is down
+const NAME = /^[\p{L}\p{N}](?:[\p{L}\p{N}._@-]{0,62}[\p{L}\p{N}])?$/u;
+
+/** A mistake of the person who uses it. `code` is also the name of the text on the screen. */
+export class AccountError extends Error {
+  constructor(code, details = {}) { super(code); this.code = code; Object.assign(this, details); }
+}
+
+const sha = (text) => createHash('sha256').update(text).digest('hex');
+export const normalName = (name) => String(name).normalize('NFC').trim().toLowerCase();
+
+function checkPassword(password) {
+  if (typeof password !== 'string' || [...password].length < 10) throw new AccountError('password-short');
+  // bcrypt looks at the first 72 bytes only. Cutting the rest off silently would be a surprise.
+  if (Buffer.byteLength(password) > 72) throw new AccountError('password-long');
+}
+
+/**
+ * Users, roles, sessions and the audit log. Used by the web server and by the users command.
+ * Passwords are kept as bcrypt hashes, and sessions as a hash of their key, so the database holds nothing to sign in with.
+ */
+export class Accounts {
+  #db; #rules; #now; #cost; #cache = new Map(); #prepared = null; #noUser = null;
+
+  constructor(db, { idleHours = 12, maxDays = 7, auditDays = 365, now = Date.now, cost = 12 } = {}) {
+    this.#db = db; this.#now = now; this.#cost = cost;
+    this.#rules = { idleMs: idleHours * HOUR, maxMs: maxDays * 24 * HOUR, auditMs: auditDays * 24 * HOUR };
+  }
+
+  #prepare() {
+    this.#prepared ??= (async () => {
+      await this.#db.users.createIndex({ username: 1 }, { unique: true });
+      await this.#db.sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+      await this.#db.sessions.createIndex({ userId: 1 });
+      await this.#db.audit.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+      await this.#db.audit.createIndex({ at: -1 });
+      await this.#db.throttle.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+      for (const { _id, ...role } of FIRST_ROLES) {
+        await this.#db.roles.updateOne({ _id }, _id === ADMINISTRATOR ? { $set: role } : { $setOnInsert: role }, { upsert: true });
+      }
+    })().catch((e) => { this.#prepared = null; throw e; });
+    return this.#prepared;
+  }
+
+  // --- signing in
+
+  /** Returns {token, user}. The same answer for an unknown name and a wrong password. */
+  async signIn({ username, password, ip }) {
+    if (typeof username !== 'string' || typeof password !== 'string') throw new AccountError('wrong-login');
+    await this.#prepare();
+    const name = normalName(username);
+    const keys = [[`user:${sha(name)}`, FREE_TRIES], [`ip:${ip}`, FREE_TRIES_IP]];
+    const waitMs = await this.#count(keys);
+    if (waitMs > 0) {
+      await this.audit({ action: 'sign-in-blocked', username: name.slice(0, 64), ip });
+      throw new AccountError('too-many-tries', { waitS: Math.ceil(waitMs / 1000) });
+    }
+    const user = await this.#db.users.findOne({ username: name });
+    // An unknown name takes as long as a known one, so the time gives nothing away.
+    this.#noUser ??= bcrypt.hash(randomBytes(16).toString('hex'), this.#cost);
+    const right = await bcrypt.compare(password, user?.hash ?? await this.#noUser);
+    if (!user || !right || user.disabled) {
+      await this.audit({ action: 'sign-in-failed', username: name.slice(0, 64), ip });
+      throw new AccountError('wrong-login');
+    }
+    await this.#uncount(keys);
+    const token = randomBytes(32).toString('base64url');
+    const now = this.#now();
+    await this.#db.sessions.insertOne({ _id: sha(token), userId: user._id, createdAt: new Date(now), usedAt: new Date(now), expiresAt: new Date(now + this.#rules.idleMs), ip });
+    await this.audit({ action: 'sign-in', userId: user._id, username: user.username, ip });
+    return { token, user: await this.session(token) };
+  }
+
+  /**
+   * Counts a try before the password is looked at, in one step, so that many tries at the same moment don't slip through.
+   * Returns how long to wait, or 0 when the try may go on.
+   */
+  async #count(keys) {
+    const now = this.#now();
+    const at = new Date(now);
+    let waitMs = 0;
+    for (const [_id, free] of keys) {
+      const recent = { $gt: ['$last', { $subtract: [at, { $max: [WINDOW, { $multiply: [2, { $ifNull: ['$waitMs', 0] }] }] }] }] };
+      try {
+        await this.#db.throttle.updateOne({ _id, until: { $not: { $gt: at } } }, [
+          { $set: { tries: { $cond: [recent, { $add: ['$tries', 1] }, 1] } } },
+          { $set: { waitMs: { $cond: [{ $gte: ['$tries', free] }, { $min: [LONGEST_WAIT, { $multiply: [FIRST_WAIT, { $pow: [2, { $min: [20, { $subtract: ['$tries', free] }] }] }] }] }, 0] } } },
+          { $set: { last: at, until: { $add: [at, '$waitMs'] }, expiresAt: new Date(now + 24 * HOUR) } },
+        ], { upsert: true });
+      } catch (e) {
+        if (!isDuplicate(e)) throw e;                            // the entry exists, but its waiting time is not over
+        const t = await this.#db.throttle.findOne({ _id });
+        waitMs = Math.max(waitMs, (t?.until.getTime() ?? now) - now);
+      }
+    }
+    return waitMs;
+  }
+
+  /** The password was right, so this try does not count. */
+  async #uncount([[user], ...others]) {
+    await this.#db.throttle.deleteOne({ _id: user });
+    for (const [_id] of others) await this.#db.throttle.updateOne({ _id }, { $inc: { tries: -1 }, $set: { until: new Date(this.#now()), waitMs: 0 } });
+  }
+
+  /** The signed-in user {id, username, name, role, permissions, groups}, or null. */
+  async session(token) {
+    if (typeof token !== 'string' || !/^[\w-]{43}$/.test(token)) return null;
+    const id = sha(token);
+    const now = this.#now();
+    const cached = this.#cache.get(id);
+    if (cached && now - cached.at < CACHE_MS) return cached.user;
+    let user;
+    try {
+      user = await this.#findSession(id, now);
+    } catch (e) {
+      // The status page must work while the database is down, but nobody can sign in anew.
+      if (cached?.user && now - cached.at < OFFLINE_MS) return cached.user;
+      throw e;
+    }
+    if (this.#cache.size > 5_000) this.#cache.clear();
+    if (user) this.#cache.set(id, { at: now, user }); else this.#cache.delete(id);
+    return user;
+  }
+
+  async #findSession(id, now) {
+    const s = await this.#db.sessions.findOne({ _id: id });
+    const { idleMs, maxMs } = this.#rules;
+    if (!s || now - s.usedAt.getTime() >= idleMs || now - s.createdAt.getTime() >= maxMs) return null;
+    const user = await this.#db.users.findOne({ _id: s.userId });
+    if (!user || user.disabled) return null;
+    const role = await this.#db.roles.findOne({ _id: user.role });
+    if (!role) return null;
+    if (now - s.usedAt.getTime() > MINUTE) {
+      await this.#db.sessions.updateOne({ _id: id }, { $set: { usedAt: new Date(now), expiresAt: new Date(Math.min(now + idleMs, s.createdAt.getTime() + maxMs)) } });
+    }
+    return { id: user._id, username: user.username, name: user.name, role: role._id, permissions: role.permissions, groups: role.groups };
+  }
+
+  async signOut(token, ip) {
+    const user = await this.session(token);
+    this.#cache.delete(sha(token));
+    await this.#db.sessions.deleteOne({ _id: sha(token) });
+    if (user) await this.audit({ action: 'sign-out', userId: user.id, username: user.username, ip });
+  }
+
+  async #endSessions(userId) {
+    await this.#db.sessions.deleteMany({ userId });
+    for (const [k, c] of this.#cache) if (c.user.id === userId) this.#cache.delete(k);
+  }
+
+  // --- users
+
+  async users() {
+    await this.#prepare();
+    return this.#db.users.find({}, { projection: { hash: 0 } }).sort({ username: 1 }).toArray();
+  }
+
+  async roles() { await this.#prepare(); return this.#db.roles.find().toArray(); }
+
+  async #user(username) {
+    await this.#prepare();
+    const user = await this.#db.users.findOne({ username: normalName(username) });
+    if (!user) throw new AccountError('no-such-user');
+    return user;
+  }
+
+  async #role(role) {
+    if (!await this.#db.roles.findOne({ _id: role })) throw new AccountError('no-such-role');
+  }
+
+  async addUser({ username, name, password, role }, by) {
+    await this.#prepare();
+    const normal = normalName(username ?? '');
+    if (!NAME.test(normal)) throw new AccountError('bad-username');
+    await this.#role(role);
+    checkPassword(password);
+    const user = { _id: randomUUID(), username: normal, name: String(name ?? '').trim().slice(0, 80) || normal, role, hash: await bcrypt.hash(password, this.#cost), disabled: false, createdAt: new Date(this.#now()) };
+    try {
+      await this.#db.users.insertOne(user);
+    } catch (e) {
+      if (isDuplicate(e)) throw new AccountError('username-taken');
+      throw e;
+    }
+    await this.audit({ ...by, action: 'user-added', detail: { user: normal, role } });
+  }
+
+  /** Changes role or disabled. At least one active administrator always stays. */
+  async changeUser(username, change, by) {
+    const user = await this.#user(username);
+    const next = { ...user, ...change };
+    if (change.role) await this.#role(change.role);
+    const loses = user.role === ADMINISTRATOR && !user.disabled && (next.role !== ADMINISTRATOR || next.disabled);
+    if (loses && await this.#db.users.countDocuments({ role: ADMINISTRATOR, disabled: false, _id: { $ne: user._id } }) === 0) throw new AccountError('last-administrator');
+    await this.#db.users.updateOne({ _id: user._id }, { $set: { role: next.role, disabled: next.disabled } });
+    if (next.disabled) await this.#endSessions(user._id);
+    for (const [k, c] of this.#cache) if (c.user.id === user._id) this.#cache.delete(k);
+    await this.audit({ ...by, action: 'user-changed', detail: { user: user.username, before: { role: user.role, disabled: user.disabled }, after: { role: next.role, disabled: next.disabled } } });
+  }
+
+  async setPassword(username, password, by) {
+    const user = await this.#user(username);
+    checkPassword(password);
+    await this.#db.users.updateOne({ _id: user._id }, { $set: { hash: await bcrypt.hash(password, this.#cost) } });
+    await this.#endSessions(user._id);
+    await this.#db.throttle.deleteOne({ _id: `user:${sha(user.username)}` });
+    await this.audit({ ...by, action: 'password-changed', detail: { user: user.username } });
+  }
+
+  /** A user changes their own password and must know the old one. Wrong tries count like those at the login. */
+  async changeOwnPassword(me, { before, after, ip }) {
+    const waitMs = await this.#count([[`user:${sha(me.username)}`, FREE_TRIES]]);
+    if (waitMs > 0) throw new AccountError('too-many-tries', { waitS: Math.ceil(waitMs / 1000) });
+    const user = await this.#user(me.username);
+    if (!await bcrypt.compare(String(before ?? ''), user.hash)) throw new AccountError('wrong-password');
+    await this.setPassword(me.username, after, { userId: me.id, username: me.username, ip });
+  }
+
+  /** Limits a role to camera groups. null: all cameras. */
+  async setGroups(role, groups, by) {
+    await this.#prepare();
+    if (role === ADMINISTRATOR) throw new AccountError('administrator-fixed');
+    await this.#role(role);
+    await this.#db.roles.updateOne({ _id: role }, { $set: { groups } });
+    this.#cache.clear();
+    await this.audit({ ...by, action: 'role-changed', detail: { role, groups } });
+  }
+
+  /** Makes a role with chosen permissions. */
+  async addRole({ id, name, permissions, groups = null }, by) {
+    await this.#prepare();
+    if (!/^[a-z0-9-]{1,40}$/.test(id) || permissions.some((p) => !PERMISSIONS.includes(p))) throw new AccountError('bad-role');
+    await this.#db.roles.insertOne({ _id: id, name, permissions, groups });
+    await this.audit({ ...by, action: 'role-added', detail: { role: id, permissions, groups } });
+  }
+
+  // --- audit log
+
+  async audit(entry) {
+    const now = this.#now();
+    await this.#db.audit.insertOne({ at: new Date(now), ...entry, expiresAt: new Date(now + this.#rules.auditMs) });
+  }
+
+  async lastAudit(n = 50) { await this.#prepare(); return this.#db.audit.find().sort({ at: -1 }).limit(n).toArray(); }
+}

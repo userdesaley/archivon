@@ -1,9 +1,12 @@
+import { Accounts } from '../shared/accounts.js';
+import { Database } from '../shared/database.js';
 import { runWorker } from '../shared/worker.js';
 import { createApp } from './app.js';
 
 let parts = [];
 const reports = {};                                              // the last report of each part, and when it came
 let server;
+let db = null;
 
 runWorker({
   name: 'web',
@@ -13,7 +16,9 @@ runWorker({
   },
   async start({ config, log }) {
     const { host, port, basePath } = config.web;
-    const app = createApp({ basePath, getParts: () => parts, getReports: () => reports, log });
+    db = config.database.uri ? new Database(config.database.uri) : null;
+    const accounts = db ? new Accounts(db, config.access) : null;
+    const app = createApp({ basePath, accounts, db, config, getState: () => ({ parts, reports }), log });
     try {
       server = await new Promise((resolve, reject) => {
         const s = app.listen(port, host, (e) => (e ? reject(e) : resolve(s)));
@@ -29,5 +34,6 @@ runWorker({
     const closed = new Promise((resolve) => { server.close(resolve); });
     server.closeAllConnections();
     await closed;
+    await db?.close();
   },
 });

@@ -160,7 +160,7 @@ export class Indexer extends EventEmitter {
     if (text === this.#cameras.text) return;
     const list = parseSources(text);
     if (list.length) {
-      await this.#db.sources.bulkWrite(list.map((s) => ({ updateOne: { filter: { _id: s.id }, update: { $set: { slug: s.slug, name: s.name } }, upsert: true } })));
+      await this.#db.sources.bulkWrite(list.map((s) => ({ updateOne: { filter: { _id: s.id }, update: { $set: { slug: s.slug, name: s.name, groups: s.groups } }, upsert: true } })));
     }
     this.#cameras = { text, bySlug: new Map(list.map((s) => [s.slug, s])) };
   }

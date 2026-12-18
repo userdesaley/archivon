@@ -20,6 +20,7 @@ const common = {
   audio: z.boolean().default(false),
   enabled: z.boolean().default(true),
   preset: z.enum(Object.keys(PRESETS)).default('lan'),
+  groups: z.array(z.string().trim().min(1).max(40)).max(20).default([]),  // roles can be limited to groups
   location: z.uuid({ error: 'must be the id of a storage folder' }).optional(),  // without it: the default folder
 };
 const schema = z.discriminatedUnion('protocol', [

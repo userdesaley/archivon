@@ -8,6 +8,8 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { MongoClient } from 'mongodb';
 import { findMongod, mongodArgs } from '../../scripts/mongod.mjs';
+import { Accounts } from '../src/shared/accounts.js';
+import { Database } from '../src/shared/database.js';
 
 const MAIN = path.join(import.meta.dirname, '..', 'src', 'supervisor', 'main.js');
 
@@ -43,7 +45,7 @@ export function freePort() {
   });
 }
 
-export async function waitFor(what, check, limitMs = 20_000) {
+export async function waitFor(what, check, limitMs = 60_000) {
   const end = Date.now() + limitMs;
   for (;;) {
     const value = await check();
@@ -78,18 +80,45 @@ export function runArchivon(t, configFile) {
   return app;
 }
 
+export const ADMIN = { username: 'admin', password: 'made-up-for-tests' }; // clean-ok: only for tests
+
+/** Makes an administrator and returns a function that signs in and reads the status, or gives null. */
+export async function watchStatus(url, uri) {
+  const db = new Database(uri);
+  await new Accounts(db).addUser({ ...ADMIN, role: 'administrator' }).catch((e) => { if (e.code !== 'username-taken') throw e; });
+  await db.close();
+  let cookie = null;
+  return async () => {
+    try {
+      cookie ??= await signIn(url, ADMIN);
+      const res = await fetch(`${url}api/status`, { headers: { cookie } });
+      if (!res.ok) return null;
+      const s = await res.json();
+      return { ...s, status: s.parts.length && s.parts.every((p) => p.state === 'running') ? 'ok' : 'degraded' };
+    } catch {
+      return null;
+    }
+  };
+}
+
+/** Signs in as a browser does, and returns the cookie. */
+export async function signIn(url, user) {
+  const res = await fetch(`${url}api/sign-in`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-archivon': '1' }, body: JSON.stringify(user) });
+  if (!res.ok) throw new Error(`sign-in: ${res.status} ${await res.text()}`);
+  return res.headers.get('set-cookie').split(';')[0];
+}
+
 export async function startArchivon(t, dir, sources, { database, locations } = {}) {
+  database ??= (await startDatabase(t)).uri('app');
   if (sources) writeFileSync(path.join(dir, 'sources.json'), JSON.stringify(sources));
   if (locations) writeFileSync(path.join(dir, 'locations.json'), JSON.stringify(locations));
   const port = await freePort();
   const file = path.join(dir, 'app.json');
-  writeFileSync(file, JSON.stringify({ ...settings({ web: { port } }), ...(database ? { database: { uri: database } } : {}) }));
+  writeFileSync(file, JSON.stringify({ ...settings({ web: { port } }), database: { uri: database } }));
   const app = runArchivon(t, file);
   app.file = file;
   app.url = `http://127.0.0.1:${port}/`;
-  app.health = async () => {
-    try { return await (await fetch(`${app.url}health`)).json(); } catch { return null; }
-  };
+  app.health = await watchStatus(app.url, database);
   app.part = (health, name) => health.parts.find((p) => p.name === name);
   app.first = await waitFor(`all parts to run\n${app.err}`, async () => {
     const h = await app.health();

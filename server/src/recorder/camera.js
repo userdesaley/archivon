@@ -80,8 +80,15 @@ export class Camera extends EventEmitter {
       mbps: working ? this.#size.mbps : null,
       lastDataMs: lastData === null ? null : now - lastData,
       restarts: this.#restarts,
+      writingSinceMs: working ? this.#writingSince(this.#run) : null,
       nextTryMs: this.#nextTryAt === null ? null : Math.max(0, this.#nextTryAt - now),
     };
+  }
+
+  /** When the file began that is being written now. */
+  #writingSince(run) {
+    if (run.offset !== null) return Math.round(run.offset + run.closedEndS * 1000);
+    return Math.round(run.lastAdvance - Math.max(0, (run.last?.outS ?? 0) - this.#firstPictureS(run)) * 1000);
   }
 
   /** Called about once a second. */

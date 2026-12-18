@@ -5,3 +5,4 @@ dist/
 *.lock
 .env
 app.json
+server/public/

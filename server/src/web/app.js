@@ -1,75 +1,83 @@
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import express from 'express';
-import { BRAND_DIR, I18N_DIR, VERSION } from '../shared/paths.js';
+import { AccountError } from '../shared/accounts.js';
+import { isDatabaseError } from '../shared/database.js';
+import { BRAND_DIR, ROOT } from '../shared/paths.js';
+import { routes } from './routes.js';
 
-const PUBLIC_DIR = path.join(import.meta.dirname, 'public');
+export const PUBLIC_DIR = path.join(ROOT, 'server', 'public');
 const CSP = [
-  "default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self'", "connect-src 'self'",
-  "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
+  "default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self'", "font-src 'self'", "connect-src 'self'",
+  "media-src 'self' blob:", "worker-src 'self'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
 ].join('; ');
+const COOKIE = 'archivon_sid';
+const LOOPBACK = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
 
-const OLD_REPORT_MS = 10_000;
-const OLD_STORAGE_MS = 45_000;                                   // checking many files at once can take a while
-
-/** What the recorder said last. When it is silent, nobody knows how the cameras are doing. */
-function camerasNow(report, now) {
-  if (!report) return { current: false, problems: [], cameras: [] };
-  const current = now - report.at < OLD_REPORT_MS;
-  return {
-    current,
-    problems: current ? report.problems : [],
-    cameras: report.cameras.map((c) => (current ? c : { ...c, state: 'unknown', cause: null, fps: null, mbps: null, lastDataMs: null, nextTryMs: null })),
-  };
+/** An answer that is an error on purpose. `code` is the name of the text on the screen. */
+export class Refusal extends Error {
+  constructor(status, code) { super(code); this.status = status; this.code = code; }
 }
 
-function storageNow({ indexing, storage }, now) {
-  const fresh = (r) => r !== undefined && now - r.at < OLD_STORAGE_MS;
-  const locations = storage?.locations ?? [];
-  return {
-    current: fresh(indexing) && fresh(storage),
-    problems: [...new Set([...(fresh(indexing) ? indexing.problems : []), ...(fresh(storage) ? storage.problems : [])])],
-    waiting: fresh(indexing) ? indexing.waiting : null,
-    quarantine: fresh(indexing) ? indexing.quarantine : null,
-    locations: fresh(storage) ? locations : locations.map(({ id, name }) => ({ id, name, state: 'unknown', total: null, free: null, perDay: null, daysLeft: null, cleanup: null, missing: 0, unknown: 0, warnings: [] })),
-  };
-}
+const tokenOf = (req) => req.headers.cookie?.split(';').map((c) => c.trim()).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
 
-export function createApp({ basePath, getParts, getReports = () => ({}), log }) {
-  const brand = JSON.parse(readFileSync(path.join(BRAND_DIR, 'brand.json'), 'utf8'));
+/** `getState` gives {parts, reports}: what the supervisor and the other parts said last. */
+export function createApp({ basePath, accounts, db, config, getState, log }) {
   const app = express();
   app.disable('x-powered-by');
   app.use((req, res, next) => {
-    res.set({
-      'Content-Security-Policy': CSP,
-      'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'no-referrer',
-      'Cache-Control': 'no-cache',
-    });
+    res.set({ 'Content-Security-Policy': CSP, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-cache' });
+    // Another website could point its own name at this computer and then talk to Archivon from the user's browser.
+    if (!LOOPBACK.test(req.headers.host ?? '')) throw new Refusal(421, 'wrong-address');
     next();
   });
 
+  const context = {
+    accounts, db, config, getState, log,
+    ip: (req) => req.socket.remoteAddress ?? '',
+    token: tokenOf,
+    setCookie(res, token) {
+      const age = token ? Math.round(config.access.maxDays * 86_400) : 0;
+      res.append('Set-Cookie', `${COOKIE}=${token ?? ''}; Path=${basePath}; Max-Age=${age}; HttpOnly; SameSite=Strict`);
+    },
+  };
+
   const site = express.Router();
-  site.get('/health', (req, res) => {
-    const now = Date.now();
-    const parts = getParts().map(({ nextTryAt, ...p }) => ({
-      ...p, nextTryInMs: nextTryAt === null ? null : Math.max(0, nextTryAt - now),
-    }));
-    const ok = parts.length > 0 && parts.every((p) => p.state === 'running');
-    res.json({ status: ok ? 'ok' : 'degraded', version: VERSION, parts, recording: camerasNow(getReports().cameras, now), storage: storageNow(getReports(), now) });
-  });
-  site.get('/brand.json', (req, res) => res.json({ name: brand.name }));
-  site.get('/logo.svg', (req, res) => res.sendFile(brand.logo, { root: BRAND_DIR }));
-  site.use('/i18n', express.static(I18N_DIR, { index: false, cacheControl: false }));
+  /** Every address has a rule: 'public', 'signed-in', or a permission. There is no way to add one without. */
+  for (const { method, path: where, access, handle } of routes(context)) {
+    site[method](where, async (req, res) => {
+      if (method !== 'get') {
+        // The cookie is not sent from other websites. This is a second lock: their scripts can't set this header.
+        const { origin } = req.headers;
+        if (req.headers['x-archivon'] !== '1' || (origin !== undefined && origin !== `http://${req.headers.host}`)) throw new Refusal(403, 'foreign-request');
+      }
+      if (access !== 'public') {
+        if (!accounts) throw new Refusal(503, 'database');
+        req.user = await accounts.session(tokenOf(req));
+        if (!req.user) throw new Refusal(401, 'sign-in');
+        if (access !== 'signed-in' && !req.user.permissions.includes(access)) throw new Refusal(403, 'not-allowed');
+      }
+      await handle(req, res);
+    });
+  }
+  site.use('/api', () => { throw new Refusal(404, 'not-found'); });
+  site.get('/logo.svg', (req, res) => res.sendFile('logo.svg', { root: BRAND_DIR }));
   site.use(express.static(PUBLIC_DIR, { cacheControl: false }));
+  // The addresses of screens, such as /playback, all show the same page.
+  site.get(/^\/[a-z-]*$/, (req, res) => res.sendFile('index.html', { root: PUBLIC_DIR }));
   app.use(basePath, site);
 
-  app.use((req, res) => res.status(404).type('text').send('Not found'));
+  app.use(() => { throw new Refusal(404, 'not-found'); });
   // eslint-disable-next-line no-unused-vars -- Express recognises an error handler by its four parameters
   app.use((err, req, res, next) => {
-    const code = err.status >= 400 && err.status < 500 ? err.status : 500;
-    if (code === 500) log.error(err, 'request failed');
-    res.status(code).type('text').send(code === 500 ? 'Something went wrong' : 'Bad request');
+    if (res.headersSent) { res.destroy(); return; }
+    let status = 500;
+    let body = { error: 'failed' };
+    if (err instanceof Refusal) [status, body] = [err.status, { error: err.code }];
+    else if (err instanceof AccountError) [status, body] = [err.code === 'too-many-tries' ? 429 : 400, { error: err.code, waitS: err.waitS }];
+    else if (isDatabaseError(err)) [status, body] = [503, { error: 'database' }];
+    else if (err.status >= 400 && err.status < 500) [status, body] = [err.status, { error: 'bad-request' }];
+    else log.error(err, 'request failed');
+    res.status(status).json(body);
   });
   return app;
 }
