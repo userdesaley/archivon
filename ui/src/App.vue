@@ -1,31 +1,35 @@
 <script setup>
 import { computed, onMounted, ref, watchEffect } from 'vue';
-import { Activity, Cctv, CirclePlay, HardDrive, KeyRound, Languages, LogOut, Menu, Moon, ScrollText, Settings, ShieldCheck, Sun, Users } from '@lucide/vue';
+import { Cctv, CirclePlay, HardDrive, KeyRound, Languages, LayoutDashboard, LogOut, Menu, Moon, ScrollText, Settings, ShieldCheck, Stethoscope, Sun, Users } from '@lucide/vue';
 import AuditPage from './pages/AuditPage.vue';
+import CameraPage from './pages/CameraPage.vue';
 import CamerasPage from './pages/CamerasPage.vue';
+import DiagnosticsPage from './pages/DiagnosticsPage.vue';
 import LoginPage from './pages/LoginPage.vue';
+import OverviewPage from './pages/OverviewPage.vue';
 import PlaybackPage from './pages/PlaybackPage.vue';
 import RolesPage from './pages/RolesPage.vue';
 import SettingsPage from './pages/SettingsPage.vue';
-import StatusPage from './pages/StatusPage.vue';
 import StoragePage from './pages/StoragePage.vue';
 import UsersPage from './pages/UsersPage.vue';
 import PasswordDialog from './parts/PasswordDialog.vue';
 import { findSession, go, language, linkTo, logoVersion, may, message, place, productName, session, signOut, switchLanguage, switchTheme, t, theme } from './lib/store.js';
 
 const PAGES = [
+  { id: 'overview', area: 'watch', permission: 'health.view', icon: LayoutDashboard, component: OverviewPage },
   { id: 'playback', area: 'watch', permission: 'playback.view', icon: CirclePlay, component: PlaybackPage },
-  { id: 'status', area: 'watch', permission: 'health.view', icon: Activity, component: StatusPage },
+  { id: 'camera', under: 'overview', permission: 'health.view', component: CameraPage },
   { id: 'cameras', area: 'manage', permission: 'sources.view', icon: Cctv, component: CamerasPage },
   { id: 'storage', area: 'manage', permission: 'storage.view', icon: HardDrive, component: StoragePage },
   { id: 'users', area: 'manage', permission: 'users.view', icon: Users, component: UsersPage },
   { id: 'roles', area: 'manage', permission: 'users.view', icon: ShieldCheck, component: RolesPage },
   { id: 'audit', area: 'manage', permission: 'audit.view', icon: ScrollText, component: AuditPage },
   { id: 'settings', area: 'manage', permission: 'config.view', icon: Settings, component: SettingsPage },
+  { id: 'diagnostics', area: 'manage', permission: 'system.diagnostics', icon: Stethoscope, component: DiagnosticsPage },
 ];
 const pages = computed(() => PAGES.filter((p) => may(p.permission)));
 const page = computed(() => pages.value.find((p) => p.id === place.page) ?? pages.value[0] ?? null);
-const areas = computed(() => Object.entries(Object.groupBy(pages.value, (p) => p.area)));
+const areas = computed(() => Object.entries(Object.groupBy(pages.value.filter((p) => p.area), (p) => p.area)));
 const password = ref(null);
 const menu = ref(false);                                          // only on narrow screens, where the menu is closed at first
 function open(p) { menu.value = false; go(p.id); }
@@ -48,7 +52,7 @@ async function leave() { try { await signOut(); } catch { session.user = null; }
       <nav id="menu" :class="{ open: menu }" :aria-label="t('nav.label')">
         <template v-for="[area, list] in areas" :key="area">
           <p v-if="areas.length > 1">{{ t(`nav.${area}`) }}</p>
-          <a v-for="p in list" :key="p.id" :href="linkTo(p.id)" :aria-current="p === page ? 'page' : undefined" @click.exact.prevent="open(p)">
+          <a v-for="p in list" :key="p.id" :href="linkTo(p.id)" :aria-current="p === page ? 'page' : p.id === page.under ? 'true' : undefined" @click.exact.prevent="open(p)">
             <component :is="p.icon" :size="20" aria-hidden="true" /><span>{{ t(`page.${p.id}`) }}</span>
           </a>
         </template>

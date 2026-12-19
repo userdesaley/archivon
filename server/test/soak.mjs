@@ -1,4 +1,5 @@
-// A long run with many made-up cameras: node test/soak.mjs [cameras] [minutes] [viewers]
+// A long run with many made-up cameras: node test/soak.mjs [cameras] [minutes] [viewers] [changes]
+// With "changes", other cameras are added, changed and removed all the time, as on the screen.
 // Checks that no minute is missing in the storage folder, and measures what Archivon costs. Not part of "npm test".
 import { execFile, spawn } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -11,6 +12,7 @@ import { camera, freePort, freeUdpPort, pictures, press, recordings, runArchivon
 const count = Number(process.argv[2] ?? 30);
 const minutes = Number(process.argv[3] ?? 10);
 const viewers = Number(process.argv[4] ?? 0);
+const changing = process.argv[5] === 'changes';
 const run = promisify(execFile);
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const after = [];
@@ -111,10 +113,38 @@ const first = await Promise.all([usage(ffmpegs), usage(nodes)]);
 const bad = new Set();
 let mostWaiting = 0;
 let oldest = 0;
+const changes = { stop: false, done: 0, errors: [] };
+async function change() {
+  const url = `http://127.0.0.1:${port}/`;
+  const cookie = await signIn(url, ADMIN);
+  const ask = async (p, body) => {
+    const r = await fetch(url + p, body ? { method: 'POST', headers: { cookie, 'x-archivon': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) } : { headers: { cookie } });
+    const answer = await r.json();
+    if (!r.ok) throw new Error(`${p}: ${JSON.stringify(answer)}`);
+    return answer;
+  };
+  for (let i = 0; !changes.stop; i += 1) {
+    const extra = { name: `Extra ${i}`, slug: `extra-${i}`, protocol: 'udp-unicast', address: '127.0.0.1', port: await freeUdpPort(), groups: [] };
+    const { id, version } = await ask('api/sources/save', { version: (await ask('api/sources')).version, camera: extra });
+    await wait(4000);
+    const next = await ask('api/sources/save', { version, camera: { ...extra, id, name: `Other ${i}`, port: await freeUdpPort() } });
+    await wait(5000);
+    await ask('api/sources/restart', { id }).catch((e) => { if (!e.message.includes('not-recording')) throw e; });
+    await wait(3000);
+    await ask('api/sources/remove', { id, version: next.version });
+    changes.done += 3;
+    await wait(1000);
+  }
+}
+const changer = changing ? change().catch((e) => changes.errors.push(e.message)) : null;
+const own = new Set(sources.map((s) => s.id));
 while (Date.now() - at < minutes * 60_000) {
   await wait(5000);
   const now = await health();
-  for (const c of now?.recording.cameras ?? []) if (c.state !== 'healthy') bad.add(`${c.name} ${c.state}`);
+  for (const c of now?.recording.cameras.filter((x) => own.has(x.id)) ?? []) {
+    if (c.state !== 'healthy') bad.add(`${c.name} ${c.state}`);
+    if (!ffmpegs.includes(c.pid)) bad.add(`${c.name} has another FFmpeg`);
+  }
   if (!now) bad.add('no answer from the page');
   for (const l of now?.storage.locations ?? []) if (l.state !== 'ok') bad.add(`storage ${l.state}`);
   for (const p of now?.storage.problems ?? []) bad.add(p);
@@ -124,6 +154,9 @@ while (Date.now() - at < minutes * 60_000) {
 const last = await Promise.all([usage(ffmpegs), usage(nodes)]);
 const seconds = (Date.now() - at) / 1000;
 watching.stop = true;
+changes.stop = true;
+await changer;
+if (changing) console.log(`${changes.done} changes to other cameras, errors: ${changes.errors.join(', ') || 'none'}`);
 await Promise.all(people);
 if (viewers) console.log(`${viewers} viewers loaded ${watching.files} files, ${((watching.bytes * 8) / 1e6 / seconds).toFixed(0)} Mbps; the slowest file took ${watching.slowest} ms, ${watching.late} came too late, errors: ${watching.errors.join(', ') || 'none'}`);
 const percent = (i) => ((last[i].cpu - first[i].cpu) / seconds) * 100;

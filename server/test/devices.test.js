@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { decodeTable } from '../../ui/src/lib/decode.js';
@@ -11,6 +12,7 @@ import { Accounts } from '../src/shared/accounts.js';
 import { Database } from '../src/shared/database.js';
 import { suggestSlug } from '../src/shared/slug.js';
 import { camerasFrom, readCsv } from '../src/web/csv.js';
+import { redact } from '../src/web/diagnostics.js';
 import { ADMIN, camera, cleanup, freeUdpPort, isAlive, makeVideo, send, signIn, startArchivon, startDatabase, tempDir, waitFor } from './helpers.js';
 
 const FOLDER = '00000000-0000-4000-8000-0000000000aa';
@@ -34,6 +36,11 @@ test('tables from Excel are understood', () => {
   }
   assert.deepEqual(camerasFrom('name,colour\nx,red').missing, ['address', 'port']);
   assert.deepEqual(camerasFrom('name,colour\nx,red').unknownColumns, ['colour']);
+});
+
+test('private things are taken out of a report, and the rest stays', () => {
+  const text = redact('at 12:30:05 v8.2.1 dana.l Danas udp://10.1.2.3:5000 fe80::1:2:3:4 mongodb://u:p@h/db C:\\Users\\someone\\x דנה ודנה 2026-12-19T12:00:00.000Z', ['dana.l', 'דנה']); // clean-ok: made-up
+  assert.equal(text, 'at 12:30:05 v8.2.1 [user] Danas udp://[address]:5000 [address] [database] C:\\Users\\[user]\\x [user] ודנה 2026-12-19T12:00:00.000Z');
 });
 
 test('trying a folder leaves nothing behind and touches nothing else', async (t) => {
@@ -236,6 +243,55 @@ describe('cameras and storage folders on the screen', () => {
     for (const [bad, code] of [['', 'csv-empty'], ['name,address,port\n', 'csv-empty'], ['name\nx', 'csv-columns']]) assert.equal((await c.admin.post('api/sources/import', { text: bad, version })).error, code);
     const { changes } = await c.admin.get('api/sources/history');
     assert.equal((await c.admin.post('api/sources/bring-back', { id: changes[1].id, version: now.version })).status, 200);
+  });
+
+  test('overview, camera details, logs and report show the truth, without private things in the report', async () => {
+    const [one] = c.first;
+    const now = Date.now();
+    const entry = (i, over = {}) => ({ origin: `made-up/${i}`, sourceId: one.id, slug: one.slug, state: 'stored', startUtc: new Date(now - i * 60_000), endUtc: new Date(now - (i - 1) * 60_000), size: 1000, locationId: FOLDER, relPath: `made-up/${i}.ts`, folder: 'made-up', ...over });
+    // Recorded for the minutes 70 to 11 before now, except ten in the middle; one file is damaged.
+    await c.db.recordings.insertMany([...Array.from({ length: 60 }, (_, k) => k + 11).filter((i) => i < 30 || i >= 40).map((i) => entry(i)), entry(200, { state: 'quarantined', relPath: undefined })].map((e) => { if (!e.relPath) delete e.relPath; return e; }));
+    const { hour } = await waitFor('new figures', async () => { const o = await c.admin.get('api/overview'); const x = o.hour.cameras.find((y) => y.id === one.id); return x?.files >= 40 && o; }, 40_000);
+    const x = hour.cameras.find((y) => y.id === one.id);
+    assert.ok(Math.abs(x.expected - 60) < 0.1 && x.minutes >= 40 && x.minutes < 55, JSON.stringify(x));
+    assert.ok(hour.cameras.find((y) => y.id === c.first[1].id).expected < 60, 'a new camera is not blamed for the time before it existed');
+    assert.deepEqual((await c.limited.get('api/sources/details?id=x')).status, 403);
+
+    const d = await c.admin.get(`api/sources/details?id=${one.id}`);
+    assert.equal(d.camera.port, one.port);
+    assert.equal(d.day.damaged, 1);
+    assert.ok(d.past.events.some((e) => e.what === 'recording'));
+    assert.equal((await c.admin.get('api/sources/details?id=nothing')).status, 404);
+
+    const { logs, versions, parts } = await c.admin.get('api/diagnostics');
+    assert.ok(logs.includes('recorder') && logs.includes(`source-${one.slug}`));
+    assert.match(versions.ffmpeg, /ffmpeg version/);
+    assert.match(versions.mongodb, /^\d+\./);
+    assert.equal(parts.length, 4);
+    assert.ok((await c.admin.get('api/diagnostics/log?name=recorder')).lines.some((l) => l.text === 'started'));
+    for (const bad of ['../app', 'nothing', '', '..%5C..%5Capp.json', 'recorder.1']) assert.equal((await c.admin.get(`api/diagnostics/log?name=${bad}`)).status, 404, bad);
+
+    const cookie = await signIn(c.app.url, ADMIN);
+    const res = await fetch(`${c.app.url}api/diagnostics/report`, { headers: { cookie } });
+    const text = await res.text();
+    assert.match(res.headers.get('content-disposition'), /attachment/);
+    assert.ok(text.includes('=== log recorder') && text.includes(one.slug));
+    assert.doesNotMatch(text, /127\.0\.0\.1|mongodb:\/\/|\badmin\b|limited|made-up-for-tests|\$2[aby]\$/i); // clean-ok: what the report must not contain
+    const { username } = os.userInfo();
+    assert.ok(!text.toLowerCase().includes(`users\\${username.toLowerCase()}`));
+  });
+
+  test('one part is restarted on request, and the others go on', async () => {
+    const before = await c.app.health();
+    const pid = (h, n) => h.parts.find((p) => p.name === n).pid;
+    assert.equal((await c.admin.post('api/diagnostics/restart', { part: 'nothing' })).error, 'not-found');
+    assert.equal((await c.limited.post('api/diagnostics/restart', { part: 'indexer' })).status, 403);
+    for (const part of ['indexer', 'web']) {
+      assert.equal((await c.admin.post('api/diagnostics/restart', { part })).status, 200, part);
+      const now = await waitFor(`${part} to run again`, async () => { const h = await c.app.health(); return h?.status === 'ok' && pid(h, part) !== pid(before, part) && h; });
+      assert.equal(now.parts.find((p) => p.name === part).restarts, 0, 'it is not counted as a failure');
+      assert.equal(pid(now, 'recorder'), pid(before, 'recorder'));
+    }
   });
 
   test('storage folders are checked, added, compared and removed', async () => {

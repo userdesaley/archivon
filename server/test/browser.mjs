@@ -103,7 +103,12 @@ export async function openBrowser(name, onOpen, { width = 1360, height = 900 } =
       : e.method === 'Log.entryAdded' && e.params.entry.level === 'error' ? [`${e.params.entry.text} ${e.params.entry.url ?? ''}`] : e.method === 'Runtime.consoleAPICalled' && e.params.type === 'error' ? [JSON.stringify(e.params.args.map((a) => a.value ?? a.description))] : []));
     /** Only Chrome and Edge: another window size, and a picture of the whole page. */
     b.size = (w, h) => send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 700 });
-    b.picture = async (file) => writeFileSync(file, Buffer.from((await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true })).data, 'base64'));
+    b.picture = async (file) => {
+      const [width, height] = await b.evaluate('[innerWidth, document.documentElement.scrollHeight]');
+      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 700 });
+      writeFileSync(file, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+      await b.size(width, 900);
+    };
     b.end = () => c.send('Browser.close').catch(() => {});
   }
   b.type = async (text) => { for (const k of text) await b.key(k); };

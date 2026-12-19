@@ -10,8 +10,13 @@
 - An indexer that checks every finished file and enters it in MongoDB, and puts damaged files aside.
 - A mover that takes files to local or network storage folders, continues after any interruption, and marks files that an outside cleanup tool deleted.
 - Space, daily volume and days until full for every storage folder on the status page.
-- Login, roles with permissions, camera groups, and an audit log. Users are managed with a command for now.
+- Login, roles with permissions, camera groups, and an audit log.
+- Screens for users, roles, the audit log, cameras, storage folders and settings. Changes count at once, keep a history, and can be brought back.
+- A camera or storage folder can be tried before it is saved, and many cameras can be imported from a CSV file.
+- The product's own name and logo.
+- An overview, details for each camera, and diagnostics with logs, a restart for each part, and a report without private data.
 - Playback in the browser: search, a timeline that shows gaps, damaged and deleted files, speeds from 0.5× to 16×, and keyboard shortcuts.
 - Fixed: when Archivon started before MongoDB, files were not entered until the next start.
 - Fixed: on a very busy computer a part could be ended as frozen while it was still starting.
+- Fixed: saving a small file could fail while another program was reading it.
 - A template for a Windows service. It is not used or tested yet.

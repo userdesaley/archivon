@@ -75,7 +75,7 @@ describe('real browsers', () => {
         .catch(async () => { assert.fail(`${what}: expected minute ${minute}, got ${JSON.stringify(await look())}`); });
 
       await t.test('a wrong password is refused, the right one signs in', async () => {
-        await b.go(c.url);
+        await b.go(`${c.url}playback`);
         await b.until('the login', "!!document.querySelector('input[name=username]')");
         await fill('input[name=username]', 'admin'); await fill('input[name=password]', 'wrong-password');
         await click('.login .primary');

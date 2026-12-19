@@ -33,6 +33,9 @@ ul { padding: 0; list-style: none; }
 .wrong { color: var(--offline); font-size: 14px; }
 .notice.bad { border-color: var(--offline); }
 
+a { color: var(--accent); }
+a.button { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; font-size: 15px; color: var(--text); background: var(--raised); border: 1px solid var(--border); border-radius: 10px; text-decoration: none; }
+a.button:hover { border-color: var(--text-2); }
 button, input, select, textarea { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--border); border-radius: 10px; min-height: 44px; }
 button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; padding: 0 12px; font-size: 15px; cursor: pointer; }
 button:hover:not(:disabled) { border-color: var(--text-2); }
@@ -168,6 +171,20 @@ td .mono { white-space: nowrap; }
 .state[data-look="unknown"] { color: var(--unknown); }
 .bar { height: 8px; margin-block-start: 8px; border-radius: 4px; background: var(--raised); border: 1px solid var(--border); overflow: hidden; }
 .bar span { display: block; height: 100%; background: var(--accent); }
+.big { font-size: 34px; font-weight: 700; line-height: 1.2; }
+.attention li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 16px; min-height: 48px; overflow-wrap: anywhere; }
+.attention li + li { border-block-start: 1px solid var(--border); }
+.rate { width: 100%; height: 90px; }
+.rate .some { fill: var(--accent); }
+.rate .none { fill: var(--offline); opacity: .35; }
+.events li { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 8px 0; border-block-start: 1px solid var(--border); font-size: 15px; }
+.events li:first-child { border: 0; }
+.tight { gap: 0; margin: 0; }
+.log { margin: 0; padding: 8px 14px; list-style: none; max-height: 60vh; overflow: auto; text-align: left; font-size: 14px; }
+.log li { padding: 5px 0; overflow-wrap: anywhere; }
+.log li + li { border-top: 1px solid var(--border); }
+.log li:is([data-level="error"], [data-level="fatal"]) { color: var(--offline); }
+.log li[data-level="warn"] { color: var(--degraded); }
 .parts { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
 .parts .card { padding: 16px; display: grid; gap: 8px; align-content: start; }
 

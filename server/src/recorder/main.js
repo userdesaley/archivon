@@ -16,6 +16,7 @@ runWorker({
     if (name === 'restart-camera') return recorder.restart(data.id);
     if (name === 'try-camera') return recorder.try(data.source);
     if (name === 'camera-past') return recorder.past(data.id);
+    if (name === 'versions') return recorder.versions();
     throw new AskError('not-found');
   },
   onInterrupt: () => recorder?.interrupted(),

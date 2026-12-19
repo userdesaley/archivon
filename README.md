@@ -2,7 +2,7 @@
 
 Archivon records many camera streams around the clock and plays them back in the browser. It runs on Windows as one service. The interface is in Hebrew and English.
 
-> **Early development.** Archivon records UDP cameras, stores the recordings, and plays them back after signing in. The screens for managing users, cameras and storage are still missing; files and commands do that for now.
+> **Early development.** Archivon records UDP cameras, stores the recordings, plays them back after signing in, and is managed in the browser. Other protocols, alerts, HTTPS and the Windows service are still missing.
 
 ## What it will and will not do
 
@@ -43,7 +43,35 @@ npm run fake-cameras
 
 This starts three made-up cameras that send only inside your computer, and writes them to the camera file if there is none. Type 1, 2 or 3 and Enter to stop or start one, and watch its state on the page.
 
+## Screens
+
+| Screen | Does |
+|---|---|
+| Overview | Shows the cameras by state, how much of the last hour was recorded, and what needs attention |
+| Playback | Finds and plays recordings |
+| Cameras | Adds, tries, changes, restarts and removes cameras, and imports many from a CSV file |
+| Storage | Adds and checks storage folders, compares them with the database, and confirms a large deletion |
+| Users, Roles | Who may sign in, what they may do, and which cameras they see |
+| Audit log | Who did what, and when |
+| Settings | Signing in, limits, and the product's own name and logo |
+| Diagnostics | The parts of the system, versions, logs, and a report for support without private data |
+
+Cameras, storage folders and settings keep a history, and an earlier version can be brought back.
+
+### Import cameras
+
+Save the list in Excel as CSV. The first line has the names of the columns, in English or Hebrew and in any order:
+
+```
+name,address,port,folder,groups,network card,audio,enabled
+North gate,233.252.0.10,5000,gate-north,"north;gates",192.0.2.20,no,yes
+```
+
+Name, address and port are needed. A preview shows the mistakes in each line, and only good lines are added.
+
 ## Users
+
+Users are managed on the screen. The command is for the first administrator, and for the case that nobody can sign in any more.
 
 | Command, after `npm run users --` | Does |
 |---|---|
@@ -59,7 +87,7 @@ A user must sign in again after 12 hours without use, and after 7 days in any ca
 
 ## Cameras
 
-Cameras are listed in `sources.json` in the data folder:
+The screen keeps the cameras in `sources.json` in the data folder. You may also edit the file; the change then appears in the history:
 
 ```json
 [
@@ -94,7 +122,7 @@ Changes apply while Archivon runs, and only to the cameras that changed. If the 
 
 ## Storage folders
 
-Finished files go to the folders in `locations.json` in the data folder:
+The screen keeps the storage folders in `locations.json` in the data folder. You may also edit the file:
 
 ```json
 [
@@ -119,11 +147,11 @@ A file is called, for example, `gate-north\2026-12-18\gate-north_20261218T213000
 
 **Archivon never deletes a stored recording.** It removes its working copy of a file after the stored copy is complete.
 
-**If you use a cleanup tool:** let it work in the storage folder, never in the working folder, and include `.ts` files. Archivon compares the folder with its database every 6 hours and marks what is gone. It marks nothing when the folder can't be reached, when the file `.nvr-location` in it is missing or wrong, or when more than 20 % is missing at once.
+**If you use a cleanup tool:** let it work in the storage folder, never in the working folder, and include `.ts` files. Archivon compares the folder with its database every 6 hours and marks what is gone. It marks nothing when the folder can't be reached, when the file `.nvr-location` in it is missing or wrong, or when more than 20 % is missing at once. If that was on purpose, confirm it on the storage screen.
 
 ## Settings
 
-`app.json` in the data folder. See [config/app.example.json](config/app.example.json).
+`app.json` in the data folder. See [config/app.example.json](config/app.example.json). What is changed on the settings screen is kept in `settings.json` and counts before `app.json`. The address, port, database and program folders can be set only in `app.json`.
 
 | Setting | Meaning |
 |---|---|
@@ -143,8 +171,8 @@ A file is called, for example, `gate-north\2026-12-18\gate-north_20261218T213000
 |---|---|
 | `npm test` | Runs all tests, in about three minutes. They start small databases of their own. Use PowerShell or Command Prompt: some terminals block Ctrl+C, and one check is then skipped |
 | `node test/soak.mjs 30 10` | Records 30 made-up cameras for 10 minutes, checks that nothing is missing in the storage folder, and measures the load |
-| `npm run test:browsers` | Signs in, searches and plays in hidden Chrome, Edge and Firefox windows, in about seven minutes |
-| `node test/soak.mjs 30 5 25` | The same with 25 viewers |
+| `npm run test:browsers` | Signs in, searches, plays and uses every screen in hidden Chrome, Edge and Firefox windows, in about ten minutes |
+| `node test/soak.mjs 30 5 25 changes` | The same with 25 viewers, while other cameras are added, changed and removed |
 | `npm run lint` | Looks for mistakes in the code |
 | `npm run check-clean` | Looks for passwords, real addresses and other things that must not be published |
 

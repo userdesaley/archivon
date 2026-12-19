@@ -6,7 +6,7 @@ import { post } from '../lib/api.js';
 import { decodeTable } from '../lib/decode.js';
 import { LOOK_OF_CAMERA } from '../lib/looks.js';
 import { polled } from '../lib/polled.js';
-import { ended, may, number, say, t } from '../lib/store.js';
+import { ended, go, linkTo, may, number, say, t } from '../lib/store.js';
 import FieldLine from '../parts/FieldLine.vue';
 import FormDialog from '../parts/FormDialog.vue';
 import HistoryList from '../parts/HistoryList.vue';
@@ -109,7 +109,7 @@ onMounted(load);
       <thead><tr><th scope="col">{{ t('camera.name') }}</th><th scope="col">{{ t('camera.state') }}</th><th scope="col">{{ t('field.address') }}</th><th scope="col">{{ t('field.groups') }}</th><th scope="col"><span class="unseen">{{ t('action.actions') }}</span></th></tr></thead>
       <tbody>
         <tr v-for="c in shown" :key="c.id">
-          <th scope="row"><bdi>{{ c.name }}</bdi><span class="soft line"><bdi dir="ltr" class="mono">{{ c.slug }}</bdi></span></th>
+          <th scope="row"><a v-if="may('health.view')" :href="linkTo('camera', { id: c.id })" @click.exact.prevent="go('camera', { id: c.id })"><bdi>{{ c.name }}</bdi></a><bdi v-else>{{ c.name }}</bdi><span class="soft line"><bdi dir="ltr" class="mono">{{ c.slug }}</bdi></span></th>
           <td class="main"><StateMark :look="LOOK_OF_CAMERA[lookOf(c)] ?? 'unknown'" :text="t(`look.${lookOf(c)}`)" /><p v-if="!lost && c.status.cause" class="soft">{{ t(`cause.${c.status.cause}`) }}</p></td>
           <td :data-label="t('field.address')"><bdi dir="ltr" class="mono">{{ c.address }}:{{ c.port }}</bdi></td>
           <td :data-label="t('field.groups')"><bdi>{{ c.groups.join(', ') || '—' }}</bdi></td>

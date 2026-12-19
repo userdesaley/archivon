@@ -86,7 +86,7 @@ const read = () => ({ page: location.pathname.slice(base.length), query: Object.
 export const place = reactive(read());
 addEventListener('popstate', () => Object.assign(place, read()));
 const address = (page, query = {}) => { const q = new URLSearchParams(query).toString(); return `${base}${page}${q ? `?${q}` : ''}`; };
-export const linkTo = (page) => address(page);
+export const linkTo = (page, query) => address(page, query);
 export function go(page, query = {}) { history.pushState(null, '', address(page, query)); Object.assign(place, { page, query }); }
 /** Changes the address without a new step for the "back" button. */
 export function note(query) { history.replaceState(null, '', address(place.page, query)); }

@@ -20,7 +20,7 @@ const TIMING = { sourcesMs: 2_000, checkMs: 1_000, diskMs: 10_000, ffmpegMs: 30_
 export class Recorder extends EventEmitter {
   #config; #log; #openLog; #timing; #cameraTiming; #freeBytes;
   #list; #wallClock; #clockLead = null; #renew = 0;
-  #ffmpeg = null; #stopping = false;
+  #ffmpeg = null; #version = null; #stopping = false;
   #paused = null;             // null until the disk was looked at; nothing starts before that
   #renewOf = new Map(); #past = new Map(); #trying = null;
   #cameras = new Map(); #logs = new Map(); #gate = new Gate(5, 1_500);
@@ -91,12 +91,14 @@ export class Recorder extends EventEmitter {
   /** Looks for a few seconds at what a camera sends. A second receiver could disturb one that is being recorded. */
   async try(source) {
     const same = [...this.#cameras].find(([, c]) => c.source.address === source.address && c.source.port === source.port);
-    if (same) { const { state, cause, fps, mbps } = same[1].camera.status(Date.now()); return { known: same[0], ok: fps !== null || mbps !== null, state, cause, fps, mbps }; }
+    if (same) { const { state, cause, fps, mbps, lastDataMs } = same[1].camera.status(Date.now()); return { known: same[0], ok: lastDataMs !== null && lastDataMs < 5_000, state, cause, fps, mbps }; }
     if (!this.#ffmpeg) throw new AskError('ffmpeg-missing');
     if (this.#trying) throw new AskError('busy');
     this.#trying = new AbortController();
     try { return await tryCamera(this.#ffmpeg, source, { signal: this.#trying.signal }); } finally { this.#trying = null; }
   }
+
+  versions() { return { ffmpeg: this.#version }; }
 
   /** The last events of a camera, and its data rate for each minute of the last hour. */
   past(id) {
@@ -167,6 +169,7 @@ export class Recorder extends EventEmitter {
     try {
       const { file, version } = await findFfmpeg(this.#config.recorder.ffmpegDir);
       this.#ffmpeg = file;
+      this.#version = version;
       this.#log.info({ file, version }, 'FFmpeg found');
       this.#problem('ffmpeg-missing', false);
       this.#reconcile();

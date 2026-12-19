@@ -65,5 +65,7 @@ export class Database {
     this.#prepared = true;
   }
 
+  async version() { return (await this.#db().command({ buildInfo: 1 })).version; }
+
   async close() { this.#closed = true; await this.#client?.close(); }
 }
