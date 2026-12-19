@@ -4,7 +4,7 @@
 
 Archivon records many camera streams around the clock and plays them back in the browser. It runs on Windows as one service. The interface is in Hebrew and English.
 
-> **Good to know:** Archivon was tested with up to 30 made-up cameras at once. It has not been tried yet with real cameras, a network storage, or a hundred cameras. Try it with yours before you rely on it.
+> **Good to know:** Archivon was tested with up to 30 made-up cameras at once. A network drive was tried once. It has not had a long run with real cameras yet, or a hundred cameras. Try it with yours before you rely on it.
 
 > **You use Archivon at your own risk.** It comes without any warranty, and nobody is liable for missing recordings or any other damage. You are also responsible for what you record. By downloading, installing or using it you accept the [terms of use](TERMS.md) · [תנאי שימוש](TERMS.md#תנאי-שימוש).
 
