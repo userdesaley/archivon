@@ -3,6 +3,7 @@ import express from 'express';
 import { AccountError } from '../shared/accounts.js';
 import { isDatabaseError } from '../shared/database.js';
 import { ROOT } from '../shared/paths.js';
+import { AskError } from '../shared/worker.js';
 import { Brand } from './brand.js';
 import { Documents, SaveError } from './documents.js';
 import { FileError } from './files.js';
@@ -24,7 +25,7 @@ export class Refusal extends Error {
 const tokenOf = (req) => req.headers.cookie?.split(';').map((c) => c.trim()).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
 
 /** `getState` gives {parts, reports}: what the supervisor and the other parts said last. */
-export function createApp({ basePath, accounts, db, config, getState, log, fileTiming }) {
+export function createApp({ basePath, accounts, db, config, getState, ask, log, fileTiming }) {
   const app = express();
   app.disable('x-powered-by');
   app.use((req, res, next) => {
@@ -36,7 +37,7 @@ export function createApp({ basePath, accounts, db, config, getState, log, fileT
 
   const brand = new Brand(config.dataDir);
   const context = {
-    brand, documents: db ? new Documents({ db, config }) : null, accounts, db, config, getState, log, fileTiming,
+    brand, documents: db ? new Documents({ db, config }) : null, accounts, db, config, getState, ask, log, fileTiming,
     ip: (req) => req.socket.remoteAddress ?? '',
     token: tokenOf,
     setCookie(res, token) {
@@ -81,7 +82,8 @@ export function createApp({ basePath, accounts, db, config, getState, log, fileT
     if (res.headersSent) { res.destroy(); return; }
     let status = 500;
     let body = { error: 'failed' };
-    if (err instanceof SaveError) [status, body] = [err.status, { error: err.code, issues: err.issues }];
+    if (err instanceof AskError) [status, body] = [{ 'no-answer': 503, failed: 500 }[err.code] ?? 409, { error: err.code }];
+    else if (err instanceof SaveError) [status, body] = [err.status, { error: err.code, issues: err.issues }];
     else if (err instanceof Refusal || err instanceof FileError) [status, body] = [err.status, { error: err.code }];
     else if (err instanceof AccountError) [status, body] = [{ 'too-many-tries': 429, 'not-allowed': 403, 'more-than-own': 403 }[err.code] ?? 400, { error: err.code, waitS: err.waitS }];
     else if (isDatabaseError(err)) [status, body] = [503, { error: 'database' }];

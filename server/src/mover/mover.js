@@ -1,9 +1,11 @@
 import { EventEmitter } from 'node:events';
 import { Database } from '../shared/database.js';
 import { ListFile } from '../shared/list-file.js';
+import { AskError } from '../shared/worker.js';
 import { Location } from './location.js';
 import { parseLocations } from './locations.js';
 import { installationId } from './place.js';
+import { tryFolder } from './try-folder.js';
 
 const TIMING = { listMs: 2_000, statusMs: 2_000, hangMs: 10 * 60_000 };
 
@@ -14,7 +16,7 @@ const TIMING = { listMs: 2_000, statusMs: 2_000, hangMs: 10 * 60_000 };
 export class Mover extends EventEmitter {
   #config; #log; #timing; #locationTiming; #db; #list; #installation;
   #locations = new Map(); #problems = new Set(); #timers = new Set(); #stopping = false;
-  #work = Promise.resolve();
+  #work = Promise.resolve(); #trying = 0;
 
   constructor({ config, log, timing = {}, locationTiming = {} }) {
     super();
@@ -54,6 +56,22 @@ export class Mover extends EventEmitter {
   }
 
   status() { return { problems: [...this.#problems], locations: [...this.#locations.values()].map(({ location }) => location.status()) }; }
+
+  /** Whether a folder could be used. A dead server takes long to answer, so only a few at a time. */
+  async tryFolder({ root, id }) {
+    if (this.#trying >= 3) throw new AskError('busy');
+    this.#trying += 1;
+    try { return await tryFolder(root, { id, installation: this.#installation }); } finally { this.#trying -= 1; }
+  }
+
+  #location(id) {
+    const x = this.#locations.get(id)?.location;
+    if (x?.status().state !== 'ok') throw new AskError('folder-not-ready');
+    return x;
+  }
+
+  compare(id) { this.#location(id).compare(); }
+  confirmMissing(id, token) { return this.#location(id).confirmMissing(token); }
 
   /** An error in `job` ends the program, and the supervisor starts it again. */
   #every(ms, job) {

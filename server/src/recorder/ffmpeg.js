@@ -21,21 +21,28 @@ export async function findFfmpeg(dir) {
 /** The address of the network card a source needs, or null when Windows may choose. */
 export const ownAddress = (s) => (s.protocol === 'udp-unicast' ? s.address : s.networkCard ?? null);
 
-/**
- * The complete list of arguments for one source. Nothing in it is free text from the camera file:
- * every value was checked, and it is passed as a list, never through a shell.
- */
-export function buildArgs(source, { runDir, segmentS, studyS }) {
+/** How FFmpeg receives one source. */
+export function inputArgs(source, studyS) {
   const own = ownAddress(source);
   const micro = (s) => String(Math.round(s * 1e6));
   return [
-    '-hide_banner', '-nostats', '-loglevel', 'level+warning', '-stats_period', '1', '-progress', 'pipe:1',
     // How long FFmpeg may study a new stream. It must see one keyframe. The pictures from that time are kept.
     '-analyzeduration', micro(studyS), '-probesize', '50000000',
     '-timeout', micro(PRESETS[source.preset].limitS),            // without this FFmpeg waits forever on a silent camera
     ...(own ? ['-localaddr', own] : []),
     '-buffer_size', '2097152', '-overrun_nonfatal', '1',
     '-i', `udp://${source.address}:${source.port}`,
+  ];
+}
+
+/**
+ * The complete list of arguments for one source. Nothing in it is free text from the camera file:
+ * every value was checked, and it is passed as a list, never through a shell.
+ */
+export function buildArgs(source, { runDir, segmentS, studyS }) {
+  return [
+    '-hide_banner', '-nostats', '-loglevel', 'level+warning', '-stats_period', '1', '-progress', 'pipe:1',
+    ...inputArgs(source, studyS),
     '-map', '0:v:0', '-c:v', 'copy',
     // Cameras often send sound that browsers can't play, so it always becomes AAC.
     ...(source.audio ? ['-map', '0:a:0?', '-c:a', 'aac', '-b:a', '64k'] : ['-an']),

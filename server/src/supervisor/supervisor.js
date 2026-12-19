@@ -96,6 +96,7 @@ export class Supervisor extends EventEmitter {
     if (child !== w.child) return;
     w.lastSeen = Date.now();
     if (msg.type === 'event') {
+      if (msg.to === 'supervisor') { if (msg.name === 'ask') this.#answer(w, msg.data); return; }
       const other = this.#workers.get(msg.to);
       if (other) this.#send(other, { type: 'event', name: msg.name, data: msg.data });
       return;
@@ -106,9 +107,29 @@ export class Supervisor extends EventEmitter {
     this.#setState(w, 'running');
   }
 
+  #answer(w, { id, name, data }) {
+    const reply = (more) => this.#send(w, { type: 'event', name: 'answer', data: { id, ...more } });
+    const part = name === 'restart-part' ? this.#workers.get(data.part) : null;
+    if (!part) reply({ code: 'not-found' });
+    else if (part.state !== 'running' || this.#stopped) reply({ code: 'busy' });
+    else { reply({ value: {} }); this.#restart(part); }
+  }
+
+  /** Stops one worker properly and starts it again. This was asked for, so it doesn't count as a failure. */
+  #restart(w) {
+    this.#log.info({ worker: w.name }, 'restart was asked for');
+    w.asked = true;
+    this.#stopOne(w);
+  }
+
   #ended(w, why) {
     if (this.#stopped) {
       this.#setState(w, 'stopped');
+      return;
+    }
+    if (w.asked) {
+      w.asked = false;
+      w.retry = setTimeout(() => this.#launch(w), 0);
       return;
     }
     const waits = this.#timing.restartMs;
@@ -128,7 +149,7 @@ export class Supervisor extends EventEmitter {
     const late = now - this.#lastCheck > silentMs / 2;
     this.#lastCheck = now;
     for (const w of this.#workers.values()) {
-      if (!w.child || this.#stopped) continue;
+      if (!w.child || this.#stopped || w.asked) continue;         // a worker that stops is watched by #stopOne
       if (late) {
         w.lastSeen = now;
       } else if (now - w.lastSeen > (w.state === 'starting' ? Math.max(silentMs, this.#timing.startMs) : silentMs)) {

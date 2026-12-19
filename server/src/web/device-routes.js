@@ -1,0 +1,191 @@
+import { randomUUID } from 'node:crypto';
+import os from 'node:os';
+import { parseSources } from '../recorder/sources.js';
+import { ListError } from '../shared/list-file.js';
+import { maySee } from '../shared/permissions.js';
+import { suggestSlug } from '../shared/slug.js';
+import { camerasFrom } from './csv.js';
+import { SaveError } from './documents.js';
+import { statusFor } from './status.js';
+
+const MAX_LINES = 500;
+
+/** The network cards of this computer, for receiving from cameras. */
+const networkCards = () => Object.entries(os.networkInterfaces()).flatMap(([name, list]) => list.filter((i) => i.family === 'IPv4').map(({ address, internal }) => ({ name, address, internal })));
+
+/** The addresses for cameras and storage folders. */
+export function deviceRoutes(c, { change, read, versions }) {
+  const { accounts, documents, db, ask } = c;
+  const notFound = () => new SaveError(404, 'not-found');
+  const groupsOf = (cameras) => [...new Set(cameras.flatMap((x) => x.groups))].sort();
+
+  /** A camera that this user may see, or "not found", as if it did not exist. */
+  const find = (list, id, user) => { const x = list.find((y) => y.id === id); if (!x || !maySee(user.groups, x.groups)) throw notFound(); return x; };
+  const findNow = async (id, user) => find((await documents.read('cameras')).value, id, user);
+
+  /** Someone who is limited to groups can't take a camera out of them, or put one into a foreign group. */
+  function checkGroups(user, before, after) {
+    if (user.groups === null) return;
+    const own = (g) => user.groups.includes(g);
+    const foreign = (x) => x.filter((g) => !own(g)).sort().join('\n');
+    if (!Array.isArray(after) || !after.some(own) || foreign(after) !== foreign(before)) throw new SaveError(400, 'mistakes', [{ field: 'groups', code: 'own' }]);
+  }
+  async function checkLocation(id) {
+    if (id !== undefined && !(await documents.read('locations')).value.some((l) => l.id === id)) throw new SaveError(400, 'mistakes', [{ field: 'location', code: 'invalid' }]);
+  }
+  /** Keeps the mistakes of one entry. One in another entry would be a mistake that was there before. */
+  async function naming(index, job) {
+    try { return await job(); } catch (e) {
+      if (e instanceof SaveError && e.issues) e.issues = e.issues.filter((i) => i.index === undefined || i.index === null || i.index === index()).map(({ field, code }) => ({ field, code }));
+      throw e;
+    }
+  }
+
+  const cameras = [
+    read('/api/sources', 'sources.view', async ({ user }) => {
+      const [{ value, version, broken }, folders] = await Promise.all([documents.read('cameras'), documents.read('locations')]);
+      const seen = value.filter((x) => maySee(user.groups, x.groups));
+      const states = new Map(statusFor(user, c.getState()).recording.cameras.map((x) => [x.id, x]));
+      return {
+        version, broken, cameras: seen.map((x) => { const s = states.get(x.id); return { ...x, status: s ? { state: s.state, cause: s.cause } : { state: 'unknown', cause: null } }; }),
+        groups: user.groups ?? groupsOf(value), cards: networkCards(), folders: folders.value.map(({ id, name, default: d }) => ({ id, name, default: d })),
+      };
+    }),
+    change('/api/sources/save', 'sources.manage', async ({ camera, version }, who) => {
+      if (typeof camera !== 'object' || camera === null) throw new SaveError(400, 'mistakes', []);
+      await checkLocation(camera.location);
+      const id = camera.id ?? randomUUID();
+      let index;
+      const saved = await naming(() => index, () => documents.save('cameras', version, (list) => {
+        const before = camera.id ? find(list, id, who.actor) : null;
+        checkGroups(who.actor, before?.groups ?? [], camera.groups);
+        index = before ? list.indexOf(before) : list.length;
+        const slug = camera.slug || before?.slug || suggestSlug(camera.name, list.map((x) => x.slug));
+        list[index] = { ...camera, id, slug };
+        return list;
+      }, who));
+      await accounts.audit({ ...who, action: 'cameras-changed', detail: { camera: String(camera.name), cameraId: id } });
+      return { id, version: saved.version };
+    }),
+    change('/api/sources/remove', 'sources.manage', async ({ id, version }, who) => {
+      let name;
+      await documents.save('cameras', version, (list) => { ({ name } = find(list, id, who.actor)); return list.filter((x) => x.id !== id); }, who);
+      await accounts.audit({ ...who, action: 'cameras-changed', detail: { camera: name, cameraId: id, removed: true } });
+    }),
+    change('/api/sources/restart', 'sources.restart', async ({ id }, who) => {
+      const { name } = await findNow(id, who.actor);
+      await ask('recorder', 'restart-camera', { id });
+      await accounts.audit({ ...who, action: 'camera-restarted', detail: { camera: name, cameraId: id } });
+    }),
+    change('/api/sources/try', 'sources.manage', async ({ camera }, who) => {
+      const { id: _, location: __, ...rest } = camera ?? {};
+      void _; void __;
+      let source;
+      try {
+        [source] = parseSources(JSON.stringify([{ name: 'x', groups: [], ...rest, id: randomUUID(), slug: 'x' }]));
+      } catch (e) {
+        if (e instanceof ListError) throw new SaveError(400, 'mistakes', e.issues.map(({ field, code }) => ({ field, code })));
+        throw e;
+      }
+      const { value } = await documents.read('cameras');
+      const other = value.find((x) => x.address === source.address && x.port === source.port);
+      if (other && !maySee(who.actor.groups, other.groups)) throw new SaveError(400, 'mistakes', [{ field: 'port', code: 'duplicate' }]);
+      const result = await ask('recorder', 'try-camera', { source }, 32_000);
+      if (!result.known) return result;
+      const last = await db.recordings.findOne({ sourceId: result.known }, { sort: { startUtc: -1 }, projection: { video: 1 } });
+      return { ...result, codec: last?.video?.codec ?? null, width: last?.video?.width ?? null, height: last?.video?.height ?? null };
+    }),
+    change('/api/sources/import', 'sources.manage', async ({ text, version, add }, who) => {
+      if (typeof text !== 'string') throw new SaveError(400, 'csv-empty');
+      const table = camerasFrom(text);
+      if (!text.trim() || (!table.cameras.length && !table.missing.length)) throw new SaveError(400, 'csv-empty');
+      if (table.missing.length) throw new SaveError(400, 'csv-columns', table.missing.map((field) => ({ field, code: 'missing' })));
+      if (table.cameras.length > MAX_LINES) throw new SaveError(400, 'csv-long');
+      let lines = [];
+      const job = (list) => {
+        const taken = [...list.map((x) => x.slug), ...table.cameras.map((x) => x.camera.slug)].filter(Boolean);
+        lines = table.cameras.map(({ line, camera }) => {
+          const slug = camera.slug || suggestSlug(camera.name, taken);
+          taken.push(slug);
+          const entry = { line, camera: { id: randomUUID(), ...camera, slug }, issues: [] };
+          try { [entry.camera] = parseSources(JSON.stringify([entry.camera])); } catch (e) { entry.issues = (e.issues ?? [{ field: '', code: 'invalid' }]).map(({ field, code }) => ({ field, code })); }
+          try { checkGroups(who.actor, [], entry.camera.groups); } catch (e) { entry.issues.push(...e.issues); }
+          return entry;
+        });
+        const good = lines.filter((x) => !x.issues.length);
+        try { parseSources(JSON.stringify([...list, ...good.map((x) => x.camera)]), list); } catch (e) {
+          for (const { index, field, code } of e.issues ?? []) if (index >= list.length) good[index - list.length].issues.push({ field, code });
+        }
+        return [...list, ...good.filter((x) => !x.issues.length).map((x) => x.camera)];
+      };
+      let next = version;
+      if (add === true) {
+        next = (await documents.save('cameras', version, job, who)).version;
+        await accounts.audit({ ...who, action: 'cameras-changed', detail: { cameras: lines.filter((x) => !x.issues.length).length, added: true } });
+      } else job((await documents.read('cameras')).value);
+      return { version: next, unknownColumns: table.unknownColumns, lines: lines.map(({ line, camera, issues }) => ({ line, issues, name: camera.name, slug: camera.slug, protocol: camera.protocol, address: camera.address, port: camera.port, groups: camera.groups })) };
+    }),
+    ...versions('/api/sources', 'cameras', 'sources.view', 'sources.manage'),
+  ];
+
+  const folderNow = async (id) => { const x = (await documents.read('locations')).value.find((l) => l.id === id); if (!x) throw notFound(); return x; };
+  const storage = [
+    read('/api/locations', 'storage.view', async ({ user }) => {
+      const { value, version, broken } = await documents.read('locations');
+      const { storage: s } = statusFor(user, c.getState());
+      const states = new Map(s.locations.map((l) => [l.id, l]));
+      return { version, broken, folders: value.map((l) => ({ ...l, status: states.get(l.id) ?? null })), waiting: s.waiting, quarantine: s.quarantine, problems: s.problems };
+    }),
+    read('/api/locations/contents', 'storage.manage', async ({ query }) => {
+      const { id } = await folderNow(query.id);
+      const [files, { value }] = await Promise.all([db.recordings.countDocuments({ locationId: id, state: 'stored' }), documents.read('cameras')]);
+      return { files, cameras: value.filter((x) => x.location === id).length };
+    }),
+    change('/api/locations/save', 'storage.manage', async ({ folder, version }, who) => {
+      if (typeof folder !== 'object' || folder === null) throw new SaveError(400, 'mistakes', []);
+      const id = folder.id ?? randomUUID();
+      let index;
+      const saved = await naming(() => index, () => documents.save('locations', version, (list) => {
+        const before = folder.id ? list.find((l) => l.id === id) : null;
+        if (folder.id && !before) throw notFound();
+        // There is always exactly one default folder. Another one becomes it by being chosen, not by taking it away here.
+        const standard = folder.default === true || !list.length || before?.default === true;
+        if (standard) for (const l of list) l.default = false;
+        index = before ? list.indexOf(before) : list.length;
+        list[index] = { ...folder, id, default: standard };
+        return list;
+      }, who));
+      await accounts.audit({ ...who, action: 'locations-changed', detail: { folder: String(folder.name) } });
+      return { id, version: saved.version };
+    }),
+    change('/api/locations/remove', 'storage.manage', async ({ id, version }, who) => {
+      let gone;
+      await documents.save('locations', version, (list) => {
+        gone = list.find((l) => l.id === id);
+        if (!gone) throw notFound();
+        if (gone.default && list.length > 1) throw new SaveError(400, 'default-stays');
+        return list.filter((l) => l !== gone);
+      }, who);
+      await accounts.audit({ ...who, action: 'locations-changed', detail: { folder: gone.name, removed: true } });
+    }),
+    change('/api/locations/check', 'storage.manage', async ({ root, id }) => {
+      // The same rules as when saving, so that nobody can look around in folders of the computer that could never be used.
+      const { value } = await documents.read('locations');
+      const others = value.filter((l) => l.id !== id).map((l) => ({ ...l, default: false }));
+      let folder;
+      try { folder = documents.check('locations', [...others, { id: id ?? randomUUID(), name: 'x', root, default: true }]).at(-1); } catch (e) {
+        if (e instanceof SaveError && e.issues) e.issues = e.issues.filter((i) => i.index === others.length).map(({ field, code }) => ({ field, code }));
+        throw e;
+      }
+      return ask('mover', 'check-folder', { root: folder.root, id: folder.id }, 30_000);
+    }),
+    change('/api/locations/compare', 'storage.manage', async ({ id }) => { await folderNow(id); return ask('mover', 'compare', { id }); }),
+    change('/api/locations/confirm-missing', 'storage.manage', async ({ id, token }, who) => {
+      const { name } = await folderNow(id);
+      const { missing } = await ask('mover', 'confirm-missing', { id, token });
+      await accounts.audit({ ...who, action: 'missing-confirmed', detail: { folder: name, files: missing } });
+    }),
+    ...versions('/api/locations', 'locations', 'storage.view', 'storage.manage'),
+  ];
+  return [...cameras, ...storage];
+}

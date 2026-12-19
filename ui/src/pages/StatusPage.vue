@@ -2,10 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import PhraseText from '../parts/PhraseText.vue';
 import StateMark from '../parts/StateMark.vue';
+import { LOOK_OF_CAMERA, LOOK_OF_PART } from '../lib/looks.js';
 import { ago, bytes, number, session, t } from '../lib/store.js';
-
-const LOOK_OF_PART = { running: 'healthy', starting: 'unknown', restarting: 'unstable', stopping: 'offline', stopped: 'offline' };
-const LOOK_OF_CAMERA = { healthy: 'healthy', degraded: 'degraded', unstable: 'unstable', offline: 'offline', paused: 'offline' };
 
 const status = shallowRef(null);
 const lost = ref(false);
@@ -37,7 +35,7 @@ const figure = (v, digits) => (lost.value || v === null ? '—' : number(v, digi
 
   <section v-if="status" aria-labelledby="cameras-title">
     <h2 id="cameras-title">{{ t('cameras.title') }}</h2>
-    <p v-if="!cameras.length" class="soft">{{ t('cameras.none') }}</p>
+    <p v-if="!cameras.length" class="soft">{{ t('cameras.empty') }}</p>
     <table v-else class="card">
       <thead><tr><th v-for="c in ['name', 'state', 'fps', 'mbps', 'lastData', 'restarts']" :key="c" scope="col">{{ t(`camera.${c}`) }}</th></tr></thead>
       <tbody>
@@ -55,7 +53,7 @@ const figure = (v, digits) => (lost.value || v === null ? '—' : number(v, digi
 
   <section v-if="storage" aria-labelledby="storage-title">
     <h2 id="storage-title">{{ t('storage.title') }}</h2>
-    <p v-if="!storage.locations.length" class="soft">{{ t('storage.none') }}</p>
+    <p v-if="!storage.locations.length" class="soft">{{ t('storage.empty') }}</p>
     <table v-else class="card">
       <thead><tr><th v-for="c in ['name', 'state', 'space', 'perDay', 'daysLeft', 'missing']" :key="c" scope="col">{{ t(`folder.${c}`) }}</th></tr></thead>
       <tbody>

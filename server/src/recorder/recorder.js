@@ -2,11 +2,13 @@ import { EventEmitter } from 'node:events';
 import { mkdir, statfs } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { ListFile } from '../shared/list-file.js';
+import { AskError } from '../shared/worker.js';
 import { Camera } from './camera.js';
 import { findFfmpeg } from './ffmpeg.js';
 import { Gate } from './gate.js';
 import { LineLog } from './line-log.js';
 import { parseSources } from './sources.js';
+import { tryCamera } from './try.js';
 
 const GB = 1e9;
 const TIMING = { sourcesMs: 2_000, checkMs: 1_000, diskMs: 10_000, ffmpegMs: 30_000 };
@@ -20,6 +22,7 @@ export class Recorder extends EventEmitter {
   #list; #wallClock; #clockLead = null; #renew = 0;
   #ffmpeg = null; #stopping = false;
   #paused = null;             // null until the disk was looked at; nothing starts before that
+  #renewOf = new Map(); #past = new Map(); #trying = null;
   #cameras = new Map(); #logs = new Map(); #gate = new Gate(5, 1_500);
   #problems = new Set(); #timers = new Set();
   #work = Promise.resolve();
@@ -46,6 +49,7 @@ export class Recorder extends EventEmitter {
       const now = Date.now();
       this.#checkClock();
       await Promise.all([...this.#cameras.values()].map((c) => c.camera.check(now)));
+      this.#remember(now);
       this.emit('status', this.status());
     });
   }
@@ -57,6 +61,7 @@ export class Recorder extends EventEmitter {
 
   async stop() {
     this.#stopping = true;
+    this.#trying?.abort();
     for (const t of this.#timers) clearTimeout(t);
     await this.#reconcile();
     for (const { lines, close } of this.#logs.values()) { lines.close(); close(); }
@@ -74,6 +79,55 @@ export class Recorder extends EventEmitter {
         return { ...who, slug: s.slug, name: s.name, pid: null, writingSinceMs: null, state, cause: state === 'paused' ? 'disk-full' : null, fps: null, mbps: null, lastDataMs: null, restarts: 0, nextTryMs: null };
       }),
     };
+  }
+
+  /** Starts one camera again, and leaves the others alone. */
+  async restart(id) {
+    if (!this.#cameras.has(id)) throw new AskError('not-recording');
+    this.#renewOf.set(id, (this.#renewOf.get(id) ?? 0) + 1);
+    this.#reconcile();                                           // a silent camera takes a few seconds to stop, nobody waits for it
+  }
+
+  /** Looks for a few seconds at what a camera sends. A second receiver could disturb one that is being recorded. */
+  async try(source) {
+    const same = [...this.#cameras].find(([, c]) => c.source.address === source.address && c.source.port === source.port);
+    if (same) { const { state, cause, fps, mbps } = same[1].camera.status(Date.now()); return { known: same[0], ok: fps !== null || mbps !== null, state, cause, fps, mbps }; }
+    if (!this.#ffmpeg) throw new AskError('ffmpeg-missing');
+    if (this.#trying) throw new AskError('busy');
+    this.#trying = new AbortController();
+    try { return await tryCamera(this.#ffmpeg, source, { signal: this.#trying.signal }); } finally { this.#trying = null; }
+  }
+
+  /** The last events of a camera, and its data rate for each minute of the last hour. */
+  past(id) {
+    const { events = [], minutes = [] } = this.#past.get(id) ?? {};
+    return { events: events.toReversed(), minutes };
+  }
+
+  #pastOf(id) {
+    if (!this.#past.has(id)) this.#past.set(id, { events: [], minutes: [], at: 0, sum: 0, n: 0 });
+    return this.#past.get(id);
+  }
+
+  #note(id, what, more) {
+    const { events } = this.#pastOf(id);
+    events.push({ at: Date.now(), what, ...more });
+    if (events.length > 50) events.shift();
+  }
+
+  #remember(now) {
+    const minute = Math.floor(now / 60_000) * 60_000;
+    for (const [id, { camera }] of this.#cameras) {
+      const p = this.#pastOf(id);
+      if (p.at !== minute) {
+        if (p.at) p.minutes.push({ at: p.at, mbps: p.n ? p.sum / p.n : null });
+        while (p.minutes.length && p.minutes[0].at < minute - 3_600_000) p.minutes.shift();
+        Object.assign(p, { at: minute, sum: 0, n: 0 });
+      }
+      const { mbps } = camera.status(now);
+      if (mbps !== null) { p.sum += mbps; p.n += 1; }
+    }
+    for (const id of this.#past.keys()) if (!this.#list.items.some((s) => s.id === id)) this.#past.delete(id);
   }
 
   /** Runs `job` now and again `ms` after each time it ended. */
@@ -155,7 +209,7 @@ export class Recorder extends EventEmitter {
     const wanted = new Map(this.#ffmpeg && this.#paused === false && !this.#stopping
       ? this.#list.items.filter((s) => s.enabled).map((s) => [s.id, s]) : []);
     // Where the files go afterwards, and who may see them, does not matter for the recording.
-    const key = (s) => `${this.#renew} ${JSON.stringify(s && { ...s, location: undefined, groups: undefined })}`;
+    const key = (s) => `${this.#renew} ${this.#renewOf.get(s?.id) ?? 0} ${JSON.stringify(s && { ...s, location: undefined, groups: undefined })}`;
     const gone = [...this.#cameras].filter(([id, c]) => c.key !== key(wanted.get(id)));
     // All old ones end first, because a new one may need the port of an old one.
     await Promise.all(gone.map(([, c]) => c.camera.stop()));
@@ -172,7 +226,8 @@ export class Recorder extends EventEmitter {
     const { log, lines } = this.#logs.get(source.slug);
     const camera = new Camera({ source, ffmpeg: this.#ffmpeg, workDir: this.#config.recorder.workDir, gate: this.#gate, log, lines, timing: this.#cameraTiming });
     camera.on('file', (f) => this.emit('file', f));
-    this.#cameras.set(id, { key, camera });
+    camera.on('event', (what, more) => this.#note(id, what, more));
+    this.#cameras.set(id, { key, camera, source });
     if (!this.#stopping) camera.start();
   }
 }

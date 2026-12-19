@@ -2,6 +2,7 @@ import express from 'express';
 import { PERMISSIONS } from '../shared/permissions.js';
 import { settingsOf } from '../shared/settings.js';
 import { MAX_LOGO } from './brand.js';
+import { deviceRoutes } from './device-routes.js';
 import { SaveError } from './documents.js';
 
 const raw = express.raw({ type: () => true, limit: MAX_LOGO + 1 });
@@ -26,6 +27,7 @@ export function adminRoutes(c, body) {
   ];
 
   return [
+    ...deviceRoutes(c, { change, read, versions }),
     read('/api/users', 'users.view', async () => ({ users: await accounts.users(), roles: (await accounts.roles()).map(named) })),
     change('/api/users/add', 'users.manage', ({ username, name, password, role }, who) => accounts.addUser({ username, name, password, role }, who)),
     change('/api/users/change', 'users.manage', ({ username, role, disabled }, who) => accounts.changeUser(username, { ...(role === undefined ? {} : { role }), ...(disabled === undefined ? {} : { disabled: disabled === true }) }, who)),

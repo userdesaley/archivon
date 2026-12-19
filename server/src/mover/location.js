@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { isDatabaseError, isDuplicate } from '../shared/database.js';
 import { israelTime } from '../shared/israel-time.js';
 import { pool } from '../shared/pool.js';
+import { AskError } from '../shared/worker.js';
 import { Place, PlaceError } from './place.js';
 import { removeWorkCopy } from './remove-work-copy.js';
 
@@ -34,7 +36,7 @@ export function nameFor({ slug, startUtc }, n = 1) {
 export class Location extends EventEmitter {
   #l; #db; #log; #config; #timing; #place; #others;
   #state = 'unknown'; #tries = 0; #nextVerify = 0; #space = null; #usage = null; #total = null;
-  #nextUsage = 0; #nextTotal = 0; #nextCheck; #tooMany = null; #unknown = 0;
+  #nextUsage = 0; #nextTotal = 0; #nextCheck; #tooMany = null; #unknown = 0; #last = null; #confirmed = null; #comparing = false;
   #later = new Map();           // entry -> {tries, at}, files that could not be moved
   #stopping = false; #deadline = Infinity; #wake = null; #kicked = false; #loop = null;
   /** When the current operation began. The program uses it to notice one that hangs. */
@@ -61,6 +63,17 @@ export class Location extends EventEmitter {
     } catch { /* it was reported before, or the database is already closed */ }
   }
 
+  /** Compares the folder with the database as soon as possible. */
+  compare() { this.#comparing = true; this.#nextCheck = 0; this.kick(); }
+
+  /** Somebody saw the numbers with this token and says that the files were removed on purpose. */
+  confirmMissing(token) {
+    if (!this.#tooMany || this.#tooMany.token !== token) throw new AskError('numbers-changed');
+    this.#confirmed = this.#tooMany.ids;
+    this.compare();
+    return { missing: this.#tooMany.missing };
+  }
+
   kick() { this.#kicked = true; this.#wake?.(); }
 
   status() {
@@ -80,6 +93,8 @@ export class Location extends EventEmitter {
       id: this.#l.id, name: this.#l.name, default: this.#l.default, state: this.#state,
       total: s?.total ?? null, free: s?.free ?? null, perDay: u?.perDay ?? null, daysLeft, cleanup,
       missing: u?.missing ?? 0, unknown: this.#unknown, warnings,
+      comparing: this.#comparing, lastCheck: this.#last,
+      tooMany: this.#tooMany && { token: this.#tooMany.token, missing: this.#tooMany.missing, checked: this.#tooMany.checked },
     };
   }
 
@@ -129,7 +144,8 @@ export class Location extends EventEmitter {
     const moved = await this.#moveSome();
     if (now >= this.#nextUsage) await this.#measure(now);
     if (now >= this.#nextCheck) {
-      await this.#findMissing();
+      this.#comparing = true;
+      try { await this.#findMissing(); } finally { this.#comparing = false; }
       this.#nextCheck = Date.now() + this.#config.storage.checkHours * 3_600_000;
       this.#nextUsage = 0;
     }
@@ -277,9 +293,13 @@ export class Location extends EventEmitter {
     this.#unknown = unknown;
     if (back.length) await recordings.updateMany({ _id: { $in: back } }, { $set: { state: 'stored' }, $unset: { missingSince: '' } });
     const result = { checked, missing: gone.length, returned: back.length, unknown, unclear };
-    if (gone.length > checked * MAX_MISSING) {
+    const confirmed = this.#confirmed;
+    this.#confirmed = null;
+    this.#last = { at: Date.now(), ...result };
+    // Only exactly what was shown counts as confirmed. If more is missing now, somebody must look again.
+    if (gone.length > checked * MAX_MISSING && !(confirmed && gone.every((e) => confirmed.has(String(e._id))))) {
       if (!this.#tooMany) this.#log.error(result, `far too many files of "${this.#l.name}" are missing at once, nothing was marked`);
-      this.#tooMany = result;
+      this.#tooMany = { ...result, token: randomUUID(), ids: new Set(gone.map((e) => String(e._id))) };
       return;
     }
     this.#tooMany = null;

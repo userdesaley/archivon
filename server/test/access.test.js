@@ -56,6 +56,7 @@ describe('accounts and access', { concurrency: 4 }, () => {
       cookies[r._id] = await signIn(url, { username: `u-${r._id}`, password: PASSWORD });
     }
     const all = routes({ brand: {}, documents: {} });
+    assert.equal(new Set(all.map((r) => `${r.method} ${r.path}`)).size, all.length, 'an address exists twice');
     assert.ok(all.length >= 8);
     const open = all.filter((r) => r.access === 'public').map((r) => r.path).sort();
     assert.deepEqual(open, ['/api/brand', '/api/sign-in', '/health'], 'a new public address must be added here on purpose');

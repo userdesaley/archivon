@@ -19,11 +19,12 @@ const NEEDS_A_PERSON = new Set(['port-in-use', 'network-card', 'no-video', 'disk
 const SEGMENT = /^(\d{8}T\d{6}\.ts),([\d.]+),([\d.]+)$/;
 
 const stamp = (ms) => new Date(ms).toISOString().replace(/[-:.]/g, '');
-const hasAddress = (a) => a.startsWith('127.') || Object.values(os.networkInterfaces()).flat().some((i) => i.address === a);
+export const hasAddress = (a) => a.startsWith('127.') || Object.values(os.networkInterfaces()).flat().some((i) => i.address === a);
 
 /**
  * Keeps one camera recording: starts FFmpeg, follows its reports, and tries again after every failure.
- * Emits 'file' for each finished file: {sourceId, slug, file, startMs, endMs, cutOff}.
+ * Emits 'file' for each finished file: {sourceId, slug, file, startMs, endMs, cutOff},
+ * and 'event' for what a person may want to know: (what, {cause, waitMs}).
  */
 export class Camera extends EventEmitter {
   #source; #ffmpeg; #workDir; #gate; #log; #lines; #timing;
@@ -212,6 +213,7 @@ export class Camera extends EventEmitter {
       run.leave();
       this.#lines.joining = false;
       this.#log.info('recording');
+      this.emit('event', 'recording', {});
     }
     if (now - run.firstDataAt >= this.#timing.goodRunMs) this.#failures = 0;
     if (Number.isFinite(outS)) { run.last = { frame, outS }; run.first ??= run.last; }
@@ -272,6 +274,7 @@ export class Camera extends EventEmitter {
     this.#run = null;
     if (run.askedAt !== null || !this.#wanted) {
       this.#log.info({ why }, 'stopped');
+      this.emit('event', 'stopped', {});
       return;
     }
     const cause = causeOf(this.#lines.tail());
@@ -300,5 +303,6 @@ export class Camera extends EventEmitter {
       this.#launching = this.#launch();
     }, wait);
     this.#log.info({ waitMs: wait }, 'trying again later');
+    this.emit('event', hadData ? 'lost' : 'no-data', { cause, waitMs: wait });
   }
 }

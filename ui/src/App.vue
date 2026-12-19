@@ -1,12 +1,14 @@
 <script setup>
 import { computed, onMounted, ref, watchEffect } from 'vue';
-import { Activity, CirclePlay, KeyRound, Languages, LogOut, Menu, Moon, ScrollText, Settings, ShieldCheck, Sun, Users } from '@lucide/vue';
+import { Activity, Cctv, CirclePlay, HardDrive, KeyRound, Languages, LogOut, Menu, Moon, ScrollText, Settings, ShieldCheck, Sun, Users } from '@lucide/vue';
 import AuditPage from './pages/AuditPage.vue';
+import CamerasPage from './pages/CamerasPage.vue';
 import LoginPage from './pages/LoginPage.vue';
 import PlaybackPage from './pages/PlaybackPage.vue';
 import RolesPage from './pages/RolesPage.vue';
 import SettingsPage from './pages/SettingsPage.vue';
 import StatusPage from './pages/StatusPage.vue';
+import StoragePage from './pages/StoragePage.vue';
 import UsersPage from './pages/UsersPage.vue';
 import PasswordDialog from './parts/PasswordDialog.vue';
 import { findSession, go, language, linkTo, logoVersion, may, message, place, productName, session, signOut, switchLanguage, switchTheme, t, theme } from './lib/store.js';
@@ -14,6 +16,8 @@ import { findSession, go, language, linkTo, logoVersion, may, message, place, pr
 const PAGES = [
   { id: 'playback', area: 'watch', permission: 'playback.view', icon: CirclePlay, component: PlaybackPage },
   { id: 'status', area: 'watch', permission: 'health.view', icon: Activity, component: StatusPage },
+  { id: 'cameras', area: 'manage', permission: 'sources.view', icon: Cctv, component: CamerasPage },
+  { id: 'storage', area: 'manage', permission: 'storage.view', icon: HardDrive, component: StoragePage },
   { id: 'users', area: 'manage', permission: 'users.view', icon: Users, component: UsersPage },
   { id: 'roles', area: 'manage', permission: 'users.view', icon: ShieldCheck, component: RolesPage },
   { id: 'audit', area: 'manage', permission: 'audit.view', icon: ScrollText, component: AuditPage },

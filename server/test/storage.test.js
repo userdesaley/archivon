@@ -346,6 +346,31 @@ describe('indexing and storage', { concurrency: 5 }, () => {
     assert.equal(stored(c.root).length, 19, 'no file was touched');
   });
 
+  test('many missing files are marked only after somebody confirmed exactly these', async (t) => {
+    const c = await create(t, { location: { firstCheckMs: 3_600_000 } });
+    for (let i = 0; i < 10; i += 1) c.put(i);
+    await c.go();
+    await c.stored(10);
+    const files = stored(c.root);
+    const compare = async () => { const { lastCheck } = c.place(); c.mover.compare(FOLDER); return waitFor('the comparison', () => c.place().lastCheck?.at !== lastCheck?.at && !c.place().comparing && c.place()); };
+    for (const f of files.slice(0, 4)) renameSync(f, path.join(c.dir, path.basename(f)));
+    const first = (await compare()).tooMany;
+    assert.deepEqual([first.missing, first.checked], [4, 10]);
+    // One more disappears after the numbers were shown.
+    renameSync(files[4], path.join(c.dir, path.basename(files[4])));
+    assert.throws(() => c.mover.confirmMissing(FOLDER, 'other'), { code: 'numbers-changed' });
+    c.mover.confirmMissing(FOLDER, first.token);
+    const second = await waitFor('new numbers', () => c.place().tooMany?.missing === 5 && c.place().tooMany);
+    assert.equal(await c.db.countDocuments({ state: 'missing' }), 0);
+    // One comes back, which is no reason to ask again.
+    renameSync(path.join(c.dir, path.basename(files[0])), files[0]);
+    c.mover.confirmMissing(FOLDER, second.token);
+    await waitFor('the marks', async () => await c.db.countDocuments({ state: 'missing' }) === 4);
+    assert.deepEqual((await c.db.find({ state: 'missing' }).toArray()).map((e) => path.join(c.root, e.relPath)).sort(), files.slice(1, 5).sort());
+    await waitFor('the warning to end', () => c.place().tooMany === null);
+    assert.equal(stored(c.root).length, 6, 'no file was touched');
+  });
+
   test('too many missing files, a wrong marker, no marker, or no folder: nothing is marked', async (t) => {
     const c = await create(t, { checkMs: 300, location: { firstCheckMs: 0 } });
     for (let i = 0; i < 10; i += 1) c.put(i);

@@ -29,6 +29,8 @@ ul { padding: 0; list-style: none; }
 .between { justify-content: space-between; }
 .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; }
 .notice { padding: 10px 14px; border: 1px solid var(--degraded); border-radius: 10px; }
+.notice.good { border-color: var(--healthy); }
+.wrong { color: var(--offline); font-size: 14px; }
 .notice.bad { border-color: var(--offline); }
 
 button, input, select, textarea { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--border); border-radius: 10px; min-height: 44px; }
@@ -98,6 +100,7 @@ main section { display: grid; gap: 10px; }
 .preview.dark { background: #151A21; color: #E8ECF1; }
 .preview.light { background: #FFFFFF; color: #141A22; }
 .scroll { overflow-x: auto; }
+.tall { max-height: 50vh; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; }
 .matrix td { vertical-align: middle; }
 .matrix tbody th { font-weight: 400; min-width: 200px; }
 summary { min-height: 44px; display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; }
@@ -175,7 +178,7 @@ td .mono { white-space: nowrap; }
   .search .primary { grid-column: 1 / -1; }
 }
 @media (max-width: 760px) {
-  .shell { grid-template-columns: minmax(0, 1fr); }
+  .shell { grid-template: auto 1fr / minmax(0, 1fr); }
   .side { position: static; height: auto; flex-flow: row wrap; align-items: center; justify-content: space-between; padding: 10px 12px; gap: 8px; border: 0; border-block-end: 1px solid var(--border); }
   button.menu { display: inline-flex; }
   .brand { flex: 1; }

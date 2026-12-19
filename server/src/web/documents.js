@@ -53,6 +53,9 @@ export class Documents {
     }[kind];
   }
 
+  /** Checks a value without saving it. */
+  check(kind, value) { return this.#kind(kind).check(value); }
+
   #inTurn(job) { const r = this.#turn.then(job); this.#turn = r.catch(() => {}); return r; }
 
   async #load(kind) {

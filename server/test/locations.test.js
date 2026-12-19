@@ -61,5 +61,5 @@ test('a recording can be removed in one place only', () => {
   const src = path.join(import.meta.dirname, '..', 'src');
   const found = readdirSync(src, { recursive: true }).filter((f) => f.endsWith('.js') && !f.includes('public'))
     .flatMap((f) => [...readFileSync(path.join(src, f), 'utf8').matchAll(/\b(?:unlink|rm|rmSync|unlinkSync|truncate)\(/g)].map(() => f.replaceAll('\\', '/')));
-  assert.deepEqual(found, ['mover/remove-work-copy.js']);
+  assert.deepEqual(found, ['mover/remove-work-copy.js', 'mover/try-folder.js']);
 });

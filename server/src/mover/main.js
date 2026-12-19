@@ -1,4 +1,4 @@
-import { runWorker } from '../shared/worker.js';
+import { AskError, runWorker } from '../shared/worker.js';
 import { Mover } from './mover.js';
 
 let mover;
@@ -13,6 +13,12 @@ runWorker({
   },
   onEvent(name) {
     if (name === 'entered') mover?.entered();
+  },
+  onAsk(name, data) {
+    if (name === 'check-folder') return mover.tryFolder(data);
+    if (name === 'compare') return mover.compare(data.id);
+    if (name === 'confirm-missing') return mover.confirmMissing(data.id, data.token);
+    throw new AskError('not-found');
   },
   stop: () => mover?.stop(),
 });
