@@ -12,12 +12,15 @@ const read = (f) => readFileSync(f, 'utf8');
 const sha = (f) => createHash('sha256').update(readFileSync(f)).digest('hex');
 const filesIn = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.relative(dir, path.join(f.parentPath, f.name)).replaceAll('\\', '/')).sort();
 
+const SOURCE = 'ffmpeg-n8.1.4-43-gfc652537fd-source.tar.gz';
+
 /** The licence texts of everything that is inside, as their authors ask for. */
 function notices(app) {
-  const parts = [`THIRD-PARTY SOFTWARE IN ARCHIVON\n\nArchivon itself has the MIT licence, see LICENSE. It contains the following software of others.\nMongoDB and FFmpeg are not included. They have licences of their own.`];
+  const parts = [`THIRD-PARTY SOFTWARE IN ARCHIVON\n\nArchivon itself has the MIT licence, see LICENSE. It contains the following software of others.\nMongoDB is not included. The installer gets it from MongoDB, under its own licence, the SSPL:\nhttps://www.mongodb.com/legal/licensing/server-side-public-license\n\nThis software uses FFmpeg (https://ffmpeg.org) under the LGPL version 3. It is not changed, its programs and libraries are files of\ntheir own in the folder "ffmpeg", and they may be replaced by others. Its source code is offered beside this package, as\n${SOURCE}.`];
   const add = (name, text) => parts.push(`${'='.repeat(100)}\n${name}\n${'='.repeat(100)}\n\n${text.trim()}`);
   add(`Node.js ${NODE_VERSION}`, read(path.join(vendor, 'node', 'LICENSE')));
   add('WinSW 2.12.0 (MIT)', 'Copyright (c) 2008-2020 Kohsuke Kawaguchi, Sun Microsystems, Inc., CloudBees, Inc., Oleg Nenashev and other contributors\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.');
+  add('FFmpeg n8.1.4-43-gfc652537fd (LGPL version 3), built by https://github.com/BtbN/FFmpeg-Builds', read(path.join(vendor, 'ffmpeg', 'LICENSE.txt')));
   const missing = [];
   const packages = (modules, names) => {
     for (const name of names) {
@@ -62,9 +65,13 @@ export async function buildRelease({ out = path.join(root, 'dist'), version = nu
   if (filesIn(app).some((f) => f.endsWith('.node'))) throw new Error('a package has a part that is made for one computer only');
   mkdirSync(path.join(app, 'node')); mkdirSync(path.join(app, 'service'));
   cpSync(path.join(vendor, 'node', 'node.exe'), path.join(app, 'node', 'node.exe'));
+  mkdirSync(path.join(app, 'ffmpeg'));
+  for (const f of readdirSync(path.join(vendor, 'ffmpeg', 'bin'))) if (f !== 'ffplay.exe') cpSync(path.join(vendor, 'ffmpeg', 'bin', f), path.join(app, 'ffmpeg', f));
+  cpSync(path.join(vendor, 'ffmpeg', 'LICENSE.txt'), path.join(app, 'ffmpeg', 'LICENSE.txt'));
   cpSync(path.join(vendor, 'winsw.exe'), path.join(app, 'service', 'winsw.exe'));
   cpSync(path.join(root, 'LICENSE'), path.join(app, 'LICENSE'));
   writeFileSync(path.join(app, 'THIRD-PARTY-NOTICES.txt'), notices(app));
+  cpSync(path.join(app, 'THIRD-PARTY-NOTICES.txt'), path.join(app, 'server', 'public', 'licences.txt'));   // for the page "About"
   for (const [from, to] of [['packaging/install.ps1', 'install.ps1'], ['LICENSE', 'LICENSE.txt'], ['docs/install.md', 'INSTALL.md'], ['docs/operate.md', 'OPERATE.md']]) if (existsSync(path.join(root, from))) cpSync(path.join(root, from), path.join(folder, to));
   // The installer compares every file with this list.
   writeFileSync(path.join(app, 'manifest.json'), `${JSON.stringify({ version: pack.version, node: NODE_VERSION, files: Object.fromEntries(filesIn(app).map((f) => [f, sha(path.join(app, f))])) }, null, 1)}\n`);
@@ -79,7 +86,21 @@ export async function buildRelease({ out = path.join(root, 'dist'), version = nu
   return result;
 }
 
+/** The one file for everybody: the same package in a Setup window. `define` is only for tests. */
+export function buildSetup({ folder, version, out, define = [] }) {
+  const name = `Archivon-Setup-${version}`;
+  const r = spawnSync(path.join(vendor, 'innosetup', 'ISCC.exe'), ['/Qp', `/DVersion=${version}`, `/DPackage=${folder}`, `/O${out}`, `/F${name}`, ...define.map((d) => `/D${d}`), path.join(root, 'packaging', 'setup.iss')], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(r.stdout + r.stderr);
+  const file = path.join(out, `${name}.exe`);
+  writeFileSync(`${file}.sha256`, `${sha(file)}  ${name}.exe\n`);
+  return file;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { zip, folder } = await buildRelease();
+  const { zip, folder, version } = await buildRelease();
+  const out = path.dirname(zip);
+  const setup = buildSetup({ folder, version, out });
+  cpSync(path.join(vendor, 'ffmpeg-source.tar.gz'), path.join(out, SOURCE));
+  console.log(`${setup}\n  ${(statSync(setup).size / 1e6).toFixed(0)} MB`);
   console.log(`${zip}\n  ${(statSync(zip).size / 1e6).toFixed(0)} MB, ${filesIn(folder).length} files\n  ${read(`${zip}.sha256`).trim()}`);
 }

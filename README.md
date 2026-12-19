@@ -13,14 +13,14 @@ Archivon records many camera streams around the clock and plays them back in the
 
 ## Install it on a server
 
-Archivon comes as one ZIP file with everything except FFmpeg and MongoDB. It runs as a Windows service with HTTPS, a nightly backup, and updates that go back by themselves when something is wrong.
+Archivon comes as one Setup file. It includes FFmpeg and fetches MongoDB by itself. It runs as a Windows service with HTTPS, a nightly backup, and updates that go back by themselves when something is wrong.
 
 - [Install](docs/install.md): what you need, the installer, certificates, storage folders
 - [Operate](docs/operate.md): updates, backup and restore, finding a fault
 
 ## Try it and develop
 
-You need Windows, Node.js 22.15 or later, FFmpeg in a folder of `PATH`, and MongoDB 8 installed.
+You need Windows, Node.js 22.15 or later, and MongoDB 8 installed. `npm run release` once fetches the FFmpeg that Archivon ships; until then, and for the made-up cameras of the tests, it is found in the folders of `PATH`, where it needs x264.
 
 ```
 cd server
@@ -201,7 +201,7 @@ This only looks, and writes a report into `reports/` in the data folder. Read it
 
 | Setting | Meaning |
 |---|---|
-| `recorder.ffmpegDir` | The folder of `ffmpeg.exe`. `null` looks in the folders of `PATH` |
+| `recorder.ffmpegDir` | The folder of `ffmpeg.exe`. `null` uses the one that comes with Archivon, or else looks in the folders of `PATH` |
 | `recorder.workDir` | Where recordings are written. It must be on this computer |
 | `recorder.minFreeGb` | Below this much free space, recording pauses. It continues by itself when there is space again. Nothing is copied to a storage folder with less free space either |
 | `database.uri` | The database, such as `mongodb://127.0.0.1:27017/archivon`. `null`: files stay in the working folder |
@@ -227,7 +227,7 @@ This only looks, and writes a report into `reports/` in the data folder. Read it
 | `node test/soak.mjs 30 5 0 mixed` | The same with cameras of all types, while others have a wrong password or come and go |
 | `node test/soak.mjs 30 5 25 changes` | The same with 25 viewers, while other cameras are added, changed and removed |
 | `HTTPS=1 node test/soak.mjs 30 5 25` | The same with viewers who come over HTTPS |
-| `npm run release` | Makes the ZIP file for a server in `dist/`. The first time it fetches Node.js and WinSW and compares their fingerprints |
+| `npm run release` | Makes the Setup file and the ZIP file in `dist/`, and puts the source code of FFmpeg beside them. The first time it fetches Node.js, WinSW, FFmpeg and Inno Setup and compares their fingerprints |
 | `npm run lint` | Looks for mistakes in the code |
 | `npm run check-clean` | Looks for passwords, real addresses and other things that must not be published |
 
@@ -253,3 +253,5 @@ The interface is in `ui/`, written with Vue. `npm run dev` builds it into `serve
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
+
+The package contains FFmpeg under the LGPL version 3 and other software, listed in `THIRD-PARTY-NOTICES.txt`. **Whoever publishes a release must offer the source code of exactly this FFmpeg beside it.** `npm run release` puts it into `dist/`. MongoDB is not in the package: the installer gets it from MongoDB, under the SSPL.

@@ -33,6 +33,12 @@ function checkPassword(password) {
  * Users, roles, sessions and the audit log. Used by the web server and by the users command.
  * Passwords are kept as bcrypt hashes, and sessions as a hash of their key, so the database holds nothing to sign in with.
  */
+/** Checks a name and password without a database. */
+export function checkNewUser({ username, password }) {
+  if (!NAME.test(normalName(username ?? ''))) throw new AccountError('bad-username');
+  checkPassword(password ?? '');
+}
+
 export class Accounts {
   #db; #rules; #now; #cost; #cache = new Map(); #prepared = null; #noUser = null; #turn = Promise.resolve(); #passwords = new Passwords();
 

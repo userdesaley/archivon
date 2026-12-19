@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, uptime } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { promisify } from 'node:util';
@@ -161,6 +161,7 @@ process.on('SIGINT', interrupted);
 say(`Archivon on ${(await windows.system()).build} ${new Date().toISOString()}, ${mode}`);
 
 if (mode === 'after-restart') {
+  await check('Windows was restarted since the installation', async () => { const since = new Date(Date.now() - uptime() * 1000); const first = new Date(log()[0].time); assert.ok(since > first, `Windows last started at ${since.toLocaleString('sv-SE')}, before the installation. Please restart it ("Restart", not "Shut down") and try the whole part again`); });
   await check('the service started by itself with Windows', async () => { assert.equal(await waitFor('the service', async () => (await windows.serviceState(NAME)) === 'running' && 'running', 240_000), 'running'); await running('all parts'); });
   await check('how Windows ended it when it shut down', async () => {
     const all = log();

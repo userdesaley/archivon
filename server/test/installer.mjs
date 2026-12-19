@@ -10,12 +10,16 @@ import { Accounts } from '../src/shared/accounts.js';
 import { Database } from '../src/shared/database.js';
 import { ownUri } from '../src/shared/own-database.js';
 import { Setup, serviceXml } from '../src/tools/setup/setup-work.js';
+import { MONGODB } from '../src/tools/setup/get-mongodb.js';
+import { translate } from '../src/tools/setup/texts.js';
+import { fromWindow, readAnswers } from '../src/tools/setup/window.js';
 import { serviceSid, Windows } from '../src/tools/setup/windows.js';
 import { TestWindows } from './pretend-windows.js';
-import { ADMIN, cleanup, freePort, isAlive, signIn, tempDir, waitFor } from './helpers.js';
+import { ADMIN, cleanup, FFMPEG as SHIPPED, freePort, isAlive, signIn, tempDir, waitFor } from './helpers.js';
 
 const sha = (f) => createHash('sha256').update(readFileSync(f)).digest('hex');
-const FFMPEG = process.env.ARCHIVON_TEST_FFMPEG ?? 'C:\\ffmpeg\\bin';
+const FFMPEG = path.dirname(SHIPPED);
+const linkOrCopy = (from, to) => { try { linkSync(from, to); } catch { cpSync(from, to); } };
 
 let built; let shelf;
 before(async () => {
@@ -226,6 +230,57 @@ describe('installer', { concurrency: 1 }, () => {
     const all = await c.setup().remove(program, { alsoData: true });
     assert.deepEqual(readdirSync(data).sort(), ['not from Archivon.txt', 'work']);
     assert.ok(all.stays.includes(data) && existsSync(path.join(c.answers.backupDir, 'mine.txt')));
+  });
+
+  test('the Setup window: one answer file installs everything, also the second time, and removes it', async (t) => {
+    const c = await create(t);
+    const { program, data } = c.answers;
+    const recordings = path.join(c.dir, 'הקלטות שלי');
+    const d = { name: c.answers.name, title: 'Archivon X', program, data, workDir: path.join(data, 'work'), backupDir: path.join(data, 'backups'), localPort: 1, databasePort: c.answers.databasePort, networkPort: 1 };
+    const source = path.join(built.folder, 'program');
+    const fetched = [];
+    const fetchMongodb = async ({ folder, beside }) => { fetched.push(beside); mkdirSync(folder, { recursive: true }); linkOrCopy(findMongod(), path.join(folder, 'mongod.exe')); };
+    const password = 'made-up "for" \\tests שלום'; // clean-ok: made-up
+    const said = [];
+    const ask = async (command, given) => {
+      const [answers, result] = [path.join(c.dir, 'answers.json'), path.join(c.dir, 'result.txt')];
+      writeFileSync(answers, JSON.stringify({ language: 'he', beside: 'C:\\Downloads', ...given }));
+      const read = await readAnswers(answers);
+      assert.ok(!existsSync(answers), 'the file with the password is gone at once');
+      const setup = new Setup({ windows: c.windows, source, logCopies: c.dir, fetchMongodb, say: (x) => said.push(translate(x, 'he')), times: { startMs: 90_000, steadyMs: 1_000, lookMs: 200 } });
+      await fromWindow({ command, given: read, d, setup, windows: c.windows, result, source });
+      const [word, address, other, file, ...text] = readFileSync(result, 'utf8').replace(/^\uFEFF/, '').split('\n');
+      process.exitCode = 0;
+      return { word, address, other, file, text: text.join('\n') };
+    };
+    const given = { others: true, recordings, localPort: c.answers.localPort, networkPort: c.answers.network.port, names: ['nvr.example.test'], admin: { username: 'Dana', password } };
+
+    const short = await ask('install', { ...given, admin: { username: 'Dana', password: 'short' } }); // clean-ok: made-up
+    assert.deepEqual([short.word, /at least 10/.test(short.text), existsSync(program), existsSync(data), existsSync(recordings)], ['failed', true, false, false, false]);
+
+    const r = await ask('install', given);
+    assert.deepEqual([r.word, r.address, r.other, fetched], ['good', c.url, `https://nvr.example.test:${c.answers.network.port}/`, ['C:\\Downloads']], r.text);
+    assert.ok(existsSync(r.file) && said.every((x) => /[א-ת]/.test(x)), said.join('\n'));
+    const cookie = await signIn(c.url, { username: 'dana', password });
+    const get = async (p) => (await fetch(c.url + p, { headers: { cookie } })).json();
+    const { parts } = await get('api/status');
+    assert.ok(parts.every((p) => p.state === 'running'));
+    assert.deepEqual(JSON.parse(readFileSync(path.join(data, 'locations.json'), 'utf8')).map((x) => [x.name, x.root, x.default]), [['הקלטות', recordings, true]]);
+    await waitFor('the folder to be in use', () => readdirSync(recordings).includes('.nvr-location'));
+    assert.match(await (await fetch(`${c.url}licences.txt`)).text(), /FFmpeg[^]*LGPL/);
+    const config = JSON.parse(readFileSync(path.join(data, 'app.json'), 'utf8'));
+    assert.deepEqual([config.recorder.ffmpegDir, config.database.own.mongod], [null, path.join(program, 'mongodb', MONGODB.version, 'mongod.exe')]);
+    assert.deepEqual(c.windows.done.find(([, f]) => f === recordings), ['protect', recordings, c.answers.name]);
+    for (const f of readdirSync(c.dir, { recursive: true, withFileTypes: true }).filter((x) => x.isFile() && /\.(?:log|json|xml|txt)$/.test(x.name) && !x.parentPath.includes('versions'))) assert.ok(!readFileSync(path.join(f.parentPath, f.name), 'utf8').includes('made-up'), f.name);
+
+    const gone = await ask('remove', { alsoData: false });
+    assert.equal(gone.word, 'good');
+    assert.ok(gone.text.includes(recordings) && existsSync(recordings) && !existsSync(program));
+    const again = await ask('install', { others: false });
+    assert.deepEqual([again.word, fetched.length], ['good', 2], again.text);
+    await signIn(c.url, { username: 'dana', password });
+    assert.equal((await ask('remove', { alsoData: true })).word, 'good');
+    assert.ok(existsSync(recordings));
   });
 
   test('an installation that was broken off can be removed, and the tools of the package work', async (t) => {

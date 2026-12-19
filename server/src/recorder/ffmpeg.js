@@ -58,7 +58,9 @@ const ANSWERS = [
   [/401 unauthorized|403 forbidden|authorization failed|access denied|authmod=|\bauthfail/i, 'login'],
   [/\b453 |\b503 service/i, 'camera-full'],
   [/404 not found|StreamNotFound|\b454 /i, 'not-found'],
-  [/certificate/i, 'certificate'],
+  // The FFmpeg that comes with Archivon lets Windows check, and gives only its number: unknown authority, ended, wrong
+  // name, revoked, or nobody who says whether it was revoked.
+  [/certificate|\(0x(?:80090322|80090325|80090327|80090328|8009201[0-4]|800b01[0-9a-f]{2})\)/i, 'certificate'],
 ];
 /** What a person should know about why FFmpeg ended, or null. */
 export const causeOf = (messages, { answers = false } = {}) => [...(answers ? ANSWERS : []), ...CAUSES].find(([re]) => re.test(messages))?.[1] ?? null;

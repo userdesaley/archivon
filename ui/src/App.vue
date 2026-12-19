@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
-import { Bell, Cctv, CirclePlay, HardDrive, KeyRound, Languages, LayoutDashboard, LogOut, Menu, Moon, ScrollText, Settings, ShieldCheck, Stethoscope, Sun, Users } from '@lucide/vue';
+import { Bell, Cctv, CirclePlay, HardDrive, Info, KeyRound, Languages, LayoutDashboard, LogOut, Menu, Moon, ScrollText, Settings, ShieldCheck, Stethoscope, Sun, Users } from '@lucide/vue';
+import AboutPage from './pages/AboutPage.vue';
 import AlertsPage from './pages/AlertsPage.vue';
 import AuditPage from './pages/AuditPage.vue';
 import CameraPage from './pages/CameraPage.vue';
@@ -29,9 +30,10 @@ const PAGES = [
   { id: 'audit', area: 'manage', permission: 'audit.view', icon: ScrollText, component: AuditPage },
   { id: 'settings', area: 'manage', permission: 'config.view', icon: Settings, component: SettingsPage },
   { id: 'diagnostics', area: 'manage', permission: 'system.diagnostics', icon: Stethoscope, component: DiagnosticsPage },
+  { id: 'about', component: AboutPage },                           // for everybody, linked below the menu
 ];
-const pages = computed(() => PAGES.filter((p) => may(p.permission)));
-const page = computed(() => pages.value.find((p) => p.id === place.page) ?? pages.value[0] ?? null);
+const pages = computed(() => PAGES.filter((p) => !p.permission || may(p.permission)));
+const page = computed(() => pages.value.find((p) => p.id === place.page) ?? pages.value.find((p) => p.permission) ?? null);
 const areas = computed(() => Object.entries(Object.groupBy(pages.value.filter((p) => p.area), (p) => p.area)));
 const password = ref(null);
 const menu = ref(false);                                          // only on narrow screens, where the menu is closed at first
@@ -69,6 +71,7 @@ async function leave() { try { await signOut(); } catch { session.user = null; }
         <button type="button" class="quiet" @click="password.open()"><KeyRound :size="18" aria-hidden="true" /><span>{{ t('me.password') }}</span></button>
         <button type="button" class="quiet" @click="switchLanguage"><Languages :size="18" aria-hidden="true" /><span :lang="language === 'he' ? 'en' : 'he'">{{ t('action.language') }}</span></button>
         <button type="button" class="quiet" @click="switchTheme"><component :is="theme === 'light' ? Moon : Sun" :size="18" aria-hidden="true" /><span>{{ t(theme === 'light' ? 'action.themeDark' : 'action.themeLight') }}</span></button>
+        <button type="button" class="quiet" @click="open({ id: 'about' })"><Info :size="18" aria-hidden="true" /><span>{{ t('page.about') }}</span></button>
         <button type="button" class="quiet" @click="leave"><LogOut :size="18" aria-hidden="true" /><span>{{ t('me.signOut') }}</span></button>
       </div>
     </header>

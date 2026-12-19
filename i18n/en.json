@@ -663,5 +663,10 @@
   "backup.never": "No backup was made yet",
   "version.certificate": "Security certificate is valid until",
   "version.backup": "Last backup",
-  "part.backup": "Backup"
+  "part.backup": "Backup",
+  "page.about": "About and licences",
+  "about.archivon": "This system records cameras and plays the recordings. It has the MIT licence, and it uses software of others:",
+  "about.ffmpeg": "Recording uses libraries from the FFmpeg project under the LGPL version 3. The source code is offered beside the download of this system.",
+  "about.mongodb": "The database is MongoDB Community. It comes directly from MongoDB, under its own licence:",
+  "about.all": "All licences"
 }

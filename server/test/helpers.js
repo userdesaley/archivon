@@ -10,7 +10,10 @@ import { MongoClient } from 'mongodb';
 import { findMongod, mongodArgs } from '../../scripts/mongod.mjs';
 import { Accounts } from '../src/shared/accounts.js';
 import { Database } from '../src/shared/database.js';
+import { findProgram } from '../src/shared/programs.js';
 
+/** The one that Archivon ships. The tests make their pictures with another one, from PATH, because this one has no x264. */
+export const FFMPEG = findProgram(null, 'ffmpeg.exe');
 const MAIN = path.join(import.meta.dirname, '..', 'src', 'supervisor', 'main.js');
 
 const cleanups = new WeakMap();

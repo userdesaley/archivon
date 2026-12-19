@@ -13,7 +13,7 @@ Stopping takes a few seconds, because Archivon finishes the open recordings and 
 
 ## Update
 
-Unpack the new package and run its installer:
+Open the newer Setup file. Or, without a window, unpack the new ZIP file and run:
 
 ```
 powershell -ExecutionPolicy Bypass -File .\install.ps1 update

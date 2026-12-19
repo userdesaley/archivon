@@ -14,7 +14,7 @@ import { Database } from '../src/shared/database.js';
 import { suggestSlug } from '../src/shared/slug.js';
 import { camerasFrom, readCsv } from '../src/web/csv.js';
 import { redact } from '../src/web/diagnostics.js';
-import { ADMIN, camera, cleanup, freeUdpPort, isAlive, makeVideo, send, signIn, startArchivon, startDatabase, tempDir, waitFor } from './helpers.js';
+import { FFMPEG, ADMIN, camera, cleanup, freeUdpPort, isAlive, makeVideo, send, signIn, startArchivon, startDatabase, tempDir, waitFor } from './helpers.js';
 import { webCamera, withLogin } from './made-up-cameras.js';
 
 const FOLDER = '00000000-0000-4000-8000-0000000000aa';
@@ -66,20 +66,20 @@ test('trying a camera ends in time and leaves no FFmpeg behind', { concurrency: 
   await t.test('one that sends', async () => {
     const c = camera(await freeUdpPort());
     const stop = send(t, video, c);
-    const r = await tryCamera('ffmpeg', { ...c, preset: 'lan' });
+    const r = await tryCamera(FFMPEG, { ...c, preset: 'lan' });
     await stop();
     assert.deepEqual([r.ok, r.codec, r.width, r.height, Math.round(r.fps), r.audio], [true, 'h264', 320, 180, 25, null]);
     assert.ok(r.mbps > 0.05 && r.mbps < 3, String(r.mbps));
   });
   await t.test('one that sends nothing, one that sends rubbish, and one that is given up', async () => {
     const begin = Date.now();
-    assert.deepEqual(await tryCamera('ffmpeg', { ...camera(await freeUdpPort()), preset: 'lan' }), { ok: false, cause: 'no-data' });
+    assert.deepEqual(await tryCamera(FFMPEG, { ...camera(await freeUdpPort()), preset: 'lan' }), { ok: false, cause: 'no-data' });
     assert.ok(Date.now() - begin < 12_000);
-    assert.equal((await tryCamera('ffmpeg', { ...camera(5000), protocol: 'udp-multicast', address: '239.1.2.3', networkCard: '192.0.2.77', preset: 'lan' })).cause, 'network-card'); // clean-ok: made-up addresses
+    assert.equal((await tryCamera(FFMPEG, { ...camera(5000), protocol: 'udp-multicast', address: '239.1.2.3', networkCard: '192.0.2.77', preset: 'lan' })).cause, 'network-card'); // clean-ok: made-up addresses
     const abort = new AbortController();
     setTimeout(() => abort.abort(), 500);
     const again = Date.now();
-    assert.equal((await tryCamera('ffmpeg', { ...camera(await freeUdpPort()), preset: 'wan' }, { signal: abort.signal })).ok, false);
+    assert.equal((await tryCamera(FFMPEG, { ...camera(await freeUdpPort()), preset: 'wan' }, { signal: abort.signal })).ok, false);
     assert.ok(Date.now() - again < 5_000);
   });
 });

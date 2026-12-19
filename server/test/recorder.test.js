@@ -89,7 +89,8 @@ describe('recorder with real FFmpeg', { concurrency: 6 }, () => {
     const back = await c.recording(s.slug);
     assert.equal(back.state, 'degraded', 'good data must last a minute first, and this is not "unstable"');
     assert.equal(c.files[0].cutOff, false);
-    assert.ok(Math.abs(await pictures(c.files[0].file) / 25 - (c.files[0].endMs - c.files[0].startMs) / 1000) < 0.3);
+    const [seen, reported] = [await pictures(c.files[0].file) / 25, (c.files[0].endMs - c.files[0].startMs) / 1000];
+    assert.ok(Math.abs(seen - reported) < 0.3, `${seen} s of pictures, reported ${reported} s`);
   });
 
   test('FFmpeg is killed: almost nothing is lost, and the file is reported as cut off', async (t) => {
@@ -213,6 +214,8 @@ describe('recorder with real FFmpeg', { concurrency: 6 }, () => {
     assert.equal(c.lines.filter((l) => l.level === 'error').length, 1, 'it is reported once, not at every try');
     send(t, c.video, s);
     const { file } = await findFfmpeg(null);
+    // Its libraries first, because without them it can't start.
+    for (const f of readdirSync(path.dirname(file)).filter((n) => n.endsWith('.dll'))) copyFileSync(path.join(path.dirname(file), f), path.join(folder, f));
     copyFileSync(file, path.join(folder, 'ffmpeg.exe'));
     await c.recording(s.slug);
     assert.deepEqual(c.recorder.status().problems, []);

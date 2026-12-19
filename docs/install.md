@@ -1,26 +1,34 @@
-# Install Archivon on a server
+# Install Archivon
 
-This installs Archivon as a Windows service that starts with the computer. To only try it, use the development start in the README instead.
+## The simple way: one file
 
-## What you need
+1. Open `Archivon-Setup-….exe`. Windows warns about an unknown publisher, because the file is not signed. Compare its fingerprint first, see below.
+2. Choose the language, the folder for recordings, and who may open Archivon, and make the administrator account.
+3. Click "Install". Archivon then opens in the browser, at `http://127.0.0.1:8480/`.
 
-- 64-bit Windows 10, Windows Server 2016, or later, and administrator rights
-- [FFmpeg](https://ffmpeg.org/download.html) for Windows, with `ffmpeg.exe` and `ffprobe.exe` in one folder
-- [MongoDB Community](https://www.mongodb.com/try/download/community) 7 or later. Archivon uses only its program. Its own service is not needed and may be turned off
-- At least 5 GB for Archivon, plus a working folder on a fast disk of this computer. A hundred cameras with 1 Mbps need about 45 GB for each hour in which the storage can't be reached
-- The right time on the computer, because recordings are named by it
+Nothing else has to be installed. FFmpeg is included. MongoDB, the database, is downloaded from its makers during the installation, about 30 MB.
 
-The server needs no internet connection.
+**You need** 64-bit Windows, administrator rights, 5 GB for Archivon, and a disk for the recordings. Windows 11 and Windows Server 2022 are what MongoDB names for this version. On other computers the installer tries the database first, and says so when it doesn't run.
 
-## Check the package
+**Without internet:** download [the ZIP file of MongoDB](https://fastdl.mongodb.org/windows/mongodb-windows-x86_64-8.2.5.zip) on another computer (817 MB), and put it into the same folder as the Setup file. Keep its name.
 
-The package is not signed, so Windows may warn about it. Compare its fingerprint with the one published beside it:
+**Update:** open the newer Setup file. It makes a backup, changes over, and returns to the old version by itself when something is wrong.
+
+**Remove:** in the Windows list of apps. Recordings always stay. It asks whether settings and users should go too.
+
+### Compare the fingerprint
 
 ```
-Get-FileHash .\archivon-1.0.0-win-x64.zip
+Get-FileHash .\Archivon-Setup-1.0.0.exe
 ```
 
-Then unpack the ZIP file into a folder on the server.
+It must be the same as in the file `.sha256` beside the download.
+
+---
+
+## For administrators: the ZIP file
+
+The same package without a window, for servers without a screen and for other answers than the Setup file offers, such as a certificate of your organisation. Unpack it into a folder on the server.
 
 ## Install
 
@@ -36,11 +44,14 @@ When everything is there:
 powershell -ExecutionPolicy Bypass -File .\install.ps1 install
 ```
 
+It uses an installed MongoDB 7 or later when there is one, and otherwise downloads it. An existing MongoDB service is never touched. The right time on the computer matters, because recordings are named by it.
+
 It asks for the working folder, the backup folder, the names people will type, the certificate and the firewall. It then shows everything it will do, and begins only after you typed `install`. At the end it asks for the first administrator. If a step fails, it takes back the ones before it.
 
 | Folder | Content |
 |---|---|
 | `C:\Program Files\Archivon\` | The program, one folder for each version. The service may only read it |
+| `C:\Program Files\Archivon\mongodb\` | The database program, when the installer fetched it |
 | `C:\ProgramData\Archivon\` | Settings, passwords, certificate, database, logs, working folder. Only administrators and the service may open it |
 
 The service has an account of its own, `NT SERVICE\archivon`, which has no password and is no administrator.

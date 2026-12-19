@@ -1,12 +1,15 @@
+// Started by hand it asks in the console. The Setup window gives its answers in a file instead: see `fromWindow`.
 // Installs, updates and removes Archivon as a Windows service. install.ps1 starts it: see HELP.
-import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { copyFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { ROOT } from '../../shared/paths.js';
+import { MONGODB, MongoError } from './get-mongodb.js';
 import { Setup, SetupError } from './setup-work.js';
+import { translate } from './texts.js';
+import { backupWith, fromWindow, readAnswers, runTool } from './window.js';
 import { Windows } from './windows.js';
 
 const HELP = `  install.ps1 check     only looks whether everything is there
@@ -32,7 +35,6 @@ function findMongod() {
   if (!existsSync(base)) return null;
   return readdirSync(base).sort((a, b) => parseFloat(a) - parseFloat(b)).map((v) => path.join(base, v, 'bin', 'mongod.exe')).filter((f) => existsSync(f)).at(-1) ?? null;
 }
-const findFfmpegDir = () => [...(process.env.PATH ?? '').split(';'), 'C:\\ffmpeg\\bin'].map((d) => d.trim().replace(/^"|"$/g, '')).find((d) => d && existsSync(path.join(d, 'ffmpeg.exe')) && existsSync(path.join(d, 'ffprobe.exe'))) ?? null;
 
 const keyboard = () => createInterface({ input: process.stdin, output: process.stdout });
 async function ask(k, question, standard) { const a = (await k.question(`${question}${standard ? ` [${standard}]` : ''}: `)).trim(); return a || standard || ''; }
@@ -57,10 +59,10 @@ async function questions(d, windows, earlier) {
     k.close();
     return { ...earlier, firewall };
   }
-  const a = { ...d, network: null, firewall: null, mongod: findMongod(), ffmpegDir: findFfmpegDir() };
+  const a = { ...d, network: null, firewall: null, mongod: findMongod(), ffmpegDir: null };
+  if (!a.mongod) a.fetchMongodb = true;
   console.log('Press Enter to take what is in brackets.\n');
-  if (!a.ffmpegDir) a.ffmpegDir = await ask(k, 'The folder with ffmpeg.exe and ffprobe.exe');
-  if (!a.mongod) a.mongod = await ask(k, 'The program mongod.exe, with its folder');
+  if (a.fetchMongodb) console.log(`MongoDB is not on this computer. Version ${MONGODB.version} will be downloaded from mongodb.org.\nIts licence: https://www.mongodb.com/legal/licensing/server-side-public-license\n`);
   a.workDir = path.resolve(await ask(k, 'Working folder for new recordings, on a fast disk of this computer', d.workDir));
   a.backupDir = path.resolve(await ask(k, 'Folder for nightly backups, best on another disk', d.backupDir));
   if (await choose(k, 'Who should be able to open Archivon?', ['Other computers too, with HTTPS', 'Only this computer']) === 1) {
@@ -76,13 +78,6 @@ async function questions(d, windows, earlier) {
   k.close();
   return a;
 }
-
-/** Runs a program of Archivon with the Node.js of that version, in this window. */
-const runTool = (version, program, args, data, quiet = false) => new Promise((resolve) => {
-  const app = path.join(program, 'versions', version);
-  const child = spawn(path.join(app, 'node', 'node.exe'), [path.join(app, 'server', 'src', 'tools', args[0]), ...args.slice(1)], { stdio: quiet ? ['ignore', 'inherit', 'inherit'] : 'inherit', env: { ...process.env, ARCHIVON_CONFIG: path.join(data, 'app.json') } });
-  child.on('error', () => resolve(1)); child.on('exit', (code) => resolve(code ?? 1));
-});
 
 function show(a) {
   console.log(`\nThis will be done:
@@ -100,16 +95,19 @@ Nothing else is touched: no other service, no other database, no web server.`);
 }
 
 async function main() {
-  const { values: o, positionals: [command = 'help', folder] } = parseArgs({ allowPositionals: true, options: { test: { type: 'boolean' }, program: { type: 'string' }, help: { type: 'boolean' } } });
+  const { values: o, positionals: [command = 'help', folder] } = parseArgs({ allowPositionals: true, options: { answers: { type: 'string' }, result: { type: 'string' }, test: { type: 'boolean' }, program: { type: 'string' }, help: { type: 'boolean' } } });
   const windows = new Windows();
-  const setup = new Setup({ windows, source: ROOT, say: (line) => console.log(line) });
+  const given = o.answers ? await readAnswers(o.answers) : null;
+  const setup = new Setup({ windows, source: ROOT, say: (line) => console.log(translate(line, given?.language)) });
   const d = defaults(o.test);
   const program = o.program ? path.resolve(o.program) : d.program;
   if (o.help || !['check', 'install', 'update', 'remove', 'allow', 'account'].includes(command)) { console.log(HELP); return; }
 
+  if (given) { await fromWindow({ command, given, d: { ...d, program }, setup, windows, result: o.result }); return; }
+
   if (command === 'check') {
     const version = await setup.checkPackage();
-    const { problems, notes } = await setup.look({ ...d, program, mongod: findMongod(), ffmpegDir: findFfmpegDir(), network: { port: d.networkPort, names: [windows.hostName()], certificate: 'own' } });
+    const { problems, notes } = await setup.look({ ...d, program, mongod: findMongod(), fetchMongodb: !findMongod(), ffmpegDir: null, network: { port: d.networkPort, names: [windows.hostName()], certificate: 'own' } });
     console.log(`Archivon ${version}: the package is complete.`);
     for (const n of notes) console.log(`  ${n}`);
     for (const p of problems) console.log(`  MISSING: ${p}`);
@@ -120,7 +118,7 @@ async function main() {
   if (command === 'install') {
     console.log('Looking …');
     await setup.checkPackage();
-    const earlier = await setup.earlierAnswers({ ...d, program });
+    const earlier = await setup.earlierAnswers({ ...d, program, fetchMongodb: true });
     if (earlier) console.log(`The settings in ${d.data} are used again.`);
     const a = await questions({ ...d, program }, windows, earlier);
     const { problems, notes } = await setup.look(a);
@@ -144,10 +142,7 @@ async function main() {
     return;
   }
   if (command === 'update') {
-    const r = await setup.update(program, { backup: async (i) => {
-      if (!JSON.parse(readFileSync(path.join(i.data, 'app.json'), 'utf8')).backup?.dir) { console.log('No folder for backups is set, so there is no backup.'); return; }
-      if (await runTool(i.version, program, ['backup.js'], i.data, true) !== 0) throw new SetupError('The backup failed, so nothing was changed.');
-    } });
+    const r = await setup.update(program, { backup: backupWith(program) });
     console.log(`Archivon ${r.to} runs. Recording stopped for about ${Math.round(r.stoppedMs / 1000)} seconds. Version ${r.from} is kept.`);
     return;
   }
@@ -176,6 +171,6 @@ async function main() {
 try {
   await main();
 } catch (e) {
-  console.error(`\n${e instanceof SetupError || e.code?.startsWith?.('ERR_PARSE_ARGS') ? e.message : e.stack}`);
+  console.error(`\n${e instanceof SetupError || e instanceof MongoError || e.code?.startsWith?.('ERR_PARSE_ARGS') ? e.message : e.stack}`);
   process.exitCode = 1;
 }

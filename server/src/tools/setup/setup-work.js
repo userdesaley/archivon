@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
 import { copyFile, cp, mkdir, readdir, readFile, rename, rm, rmdir, stat } from 'node:fs/promises';
 import https from 'node:https';
@@ -8,10 +8,15 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { findFfmpeg } from '../../recorder/ffmpeg.js';
+import { AccountError, Accounts, checkNewUser } from '../../shared/accounts.js';
 import { parseConfig } from '../../shared/config.js';
+import { Database } from '../../shared/database.js';
+import { ownUri } from '../../shared/own-database.js';
 import { writeWhole } from '../../shared/write-whole.js';
+import { getMongodb, MONGODB } from './get-mongodb.js';
 
 const run = promisify(execFile);
+const mongoFolder = (program) => path.join(program, 'mongodb', MONGODB.version);
 const GB = 1e9;
 const KEEP_VERSIONS = 3;
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9a-z.]+)?$/;
@@ -58,14 +63,15 @@ export function serviceXml({ name, title, program, data, version }) {
  * `source` is the folder "program" of the unpacked package.
  *
  *   <program>\versions\<version>\   the program, one folder for each version
+ *   <program>\mongodb\<version>\    MongoDB, when the installer fetched it
  *   <program>\service\              WinSW and its settings, which name the version that runs
  *   <program>\installed.json        {name, data, version, earlier}
  *   <program>\change.json           only while an update is not finished
  */
 export class Setup {
-  #windows; #say; #source; #times; #logCopies;
+  #getMongodb; #windows; #say; #source; #times; #logCopies;
 
-  constructor({ windows, say = () => {}, source, times = {}, logCopies = os.tmpdir() }) { this.#logCopies = logCopies; this.#windows = windows; this.#say = say; this.#source = source; this.#times = { ...TIMES, ...times }; }
+  constructor({ windows, say = () => {}, source, times = {}, logCopies = os.tmpdir(), fetchMongodb = getMongodb }) { this.#getMongodb = fetchMongodb; this.#logCopies = logCopies; this.#windows = windows; this.#say = say; this.#source = source; this.#times = { ...TIMES, ...times }; }
 
   // --- the package
 
@@ -95,10 +101,16 @@ export class Setup {
     if (there?.unfinished) problems.push(`An installation in ${a.program} was broken off. Use "remove" first.`);
     else if (there) problems.push(`Archivon is already installed in ${a.program}.`);
     else if (!await isEmpty(a.program)) problems.push(`The folder ${a.program} has something else in it.`);
-    for (const [what, d] of [['The program', a.program], ['The data folder', a.data], ['The working folder', a.workDir]]) if (/^[\\/]{2}/.test(d)) problems.push(`${what} must be on this computer: ${d}`);
+    if (a.recordings) {
+      if (await w.freeBytes(a.recordings).catch(() => null) === null) problems.push(`This folder can not be used: ${a.recordings}`);
+      if (isInside(a.recordings, a.program) || isInside(a.recordings, a.data) || isInside(a.data, a.recordings)) problems.push(`Recordings need a folder of their own: ${a.recordings}`);
+    }
+    if (a.admin) try { checkNewUser(a.admin); } catch (e) { if (!(e instanceof AccountError)) throw e; problems.push(e.code === 'bad-username' ? 'The user name may have letters, digits and . _ @ - inside, up to 64 characters.' : 'The password needs at least 10 characters, and 72 bytes at most.'); }
+    for (const [what, d] of [['The program', a.program], ['The data folder', a.data], ['The working folder', a.workDir], ['The folder for recordings', a.recordings ?? '']]) if (/^[\\/]{2}/.test(d)) problems.push(`${what} must be on this computer: ${d}`);
     if (!existsSync(path.join(a.data, 'app.json'))) { if (!await isEmpty(a.data)) problems.push(`The folder ${a.data} has something else in it.`); } else notes.push(`${a.data} has the data of an earlier installation. It is used again, with its settings.`);
     try { notes.push(`FFmpeg: ${(await findFfmpeg(a.ffmpegDir)).version}`); } catch (e) { problems.push(`FFmpeg can not be used: ${e.message}`); }
-    try {
+    if (a.fetchMongodb) notes.push(`MongoDB ${MONGODB.version} comes from ${new URL(MONGODB.url).host}`);
+    else try {
       const { stdout } = await run(a.mongod ?? '', ['--version'], { windowsHide: true });
       const version = stdout.match(/db version v([\d.]+)/)?.[1];
       if (!version || parseInt(version, 10) < 7) problems.push(`MongoDB 7 or later is needed, but this is ${version ?? 'something else'}: ${a.mongod}`); else notes.push(`MongoDB: ${version}`);
@@ -133,7 +145,8 @@ export class Setup {
     const file = path.join(a.data, 'app.json');
     const c = parseConfig(await readFile(file, 'utf8'), file);
     if (!c.database.own) throw new SetupError(`${file} was not made by the installer.`);
-    return { ...a, localPort: c.web.port, databasePort: c.database.own.port, mongod: c.database.own.mongod, ffmpegDir: c.recorder.ffmpegDir, workDir: c.recorder.workDir, backupDir: c.backup.dir && path.resolve(a.data, c.backup.dir), network: c.web.network ? { port: c.web.network.port, names: c.web.network.names, certificate: c.web.network.certificate } : null };
+    const { mongod } = c.database.own;
+    return { ...a, recordings: null, admin: null, fetchMongodb: !existsSync(mongod) && Boolean(a.fetchMongodb), localPort: c.web.port, databasePort: c.database.own.port, mongod, ffmpegDir: c.recorder.ffmpegDir, workDir: c.recorder.workDir, backupDir: c.backup.dir && path.resolve(a.data, c.backup.dir), network: c.web.network ? { port: c.web.network.port, names: c.web.network.names, certificate: c.web.network.certificate } : null };
   }
 
   // --- installing
@@ -157,7 +170,8 @@ export class Setup {
   }
 
   /** Installs with these answers. When a step fails, the ones before it are taken back. */
-  async install(a) {
+  async install(answers) {
+    const a = answers.fetchMongodb ? { ...answers, mongod: path.join(mongoFolder(answers.program), 'mongod.exe') } : answers;
     const version = await this.checkPackage();
     const { problems } = await this.look(a);
     if (problems.length) throw new SetupError(problems.join('\n'));
@@ -166,22 +180,29 @@ export class Setup {
     const step = async (text, job, back) => { this.#say(text); if (back) undo.push(back); return job(); };
     const w = this.#windows;
     const had = { program: existsSync(a.program), data: existsSync(a.data), settings: existsSync(path.join(a.data, 'app.json')) };
-    const outside = [...new Set([a.workDir, a.backupDir])].filter((d) => d && !isInside(d, a.data)).map((dir) => ({ dir, fresh: !existsSync(dir) }));
+    const outside = [...new Set([a.workDir, a.backupDir, a.recordings])].filter((d) => d && !isInside(d, a.data)).map((dir) => ({ dir, fresh: !existsSync(dir) }));
     const record = path.join(a.program, 'installed.json');
-    const installed = { name: a.name, title: a.title, data: a.data, version, earlier: [], workDir: a.workDir, backupDir: a.backupDir, firewall: Boolean(a.firewall?.length) };
+    const installed = { name: a.name, title: a.title, data: a.data, version, earlier: [], workDir: a.workDir, backupDir: a.backupDir, recordings: a.recordings ?? null, firewall: Boolean(a.firewall?.length) };
     try {
-      await step('Copying the program …', async () => {
-        // First of all, so that "remove" can clean up when the power fails in the middle.
-        await mkdir(a.program, { recursive: true });
-        await writeWhole(record, JSON.stringify({ ...installed, unfinished: true }));
-        await this.#copyProgram(a.program, version);
-      }, async () => { if (had.program) for (const n of PROGRAM) await rm(path.join(a.program, n), { recursive: true, force: true }); else await rm(a.program, { recursive: true, force: true }); });
+      undo.push(async () => { if (had.program) for (const n of PROGRAM) await rm(path.join(a.program, n), { recursive: true, force: true }); else await rm(a.program, { recursive: true, force: true }); });
+      // First of all, so that "remove" can clean up when the power fails in the middle.
+      await mkdir(a.program, { recursive: true });
+      await writeWhole(record, JSON.stringify({ ...installed, unfinished: true }));
+      // Before everything else, because it can fail on this computer.
+      if (a.fetchMongodb) await this.#getMongodb({ folder: mongoFolder(a.program), beside: a.beside, say: this.#say });
+      await step('Copying the program …', () => this.#copyProgram(a.program, version));
       await step('Making the folders and settings …', async () => {
         // Its passwords must never be readable for others, not even for a moment.
         await mkdir(a.data, { recursive: true });
         await w.protect(a.data);
-        for (const d of [path.join(a.data, 'logs'), path.join(a.data, 'state'), a.workDir, ...(a.backupDir ? [a.backupDir] : [])]) await mkdir(d, { recursive: true });
+        for (const d of [path.join(a.data, 'logs'), path.join(a.data, 'state'), a.workDir, ...(a.backupDir ? [a.backupDir] : []), ...(a.recordings ? [a.recordings] : [])]) await mkdir(d, { recursive: true });
         if (!had.settings) await writeWhole(path.join(a.data, 'app.json'), `${JSON.stringify(this.configOf(a), null, 2)}\n`);
+        else {
+          const config = await readJson(path.join(a.data, 'app.json'));
+          if (config.database.own.mongod !== a.mongod) { config.database.own.mongod = a.mongod; await writeWhole(path.join(a.data, 'app.json'), `${JSON.stringify(config, null, 2)}\n`); }
+        }
+        const locations = path.join(a.data, 'locations.json');
+        if (a.recordings && !existsSync(locations)) await writeWhole(locations, `${JSON.stringify([{ id: randomUUID(), name: a.recordingsName ?? 'Recordings', root: a.recordings, default: true }], null, 2)}\n`);
       }, async () => {
         // Only what was not there before, and never a folder that has something of somebody else in it.
         if (!had.data) await rm(a.data, { recursive: true, force: true });
@@ -201,6 +222,7 @@ export class Setup {
       if (a.network && a.firewall?.length) await step('Opening the firewall …', () => w.openFirewall(a.name, a.network.port, a.firewall), () => w.closeFirewall(a.name));
       await step('Starting Archivon …', () => this.#start(a));
       await this.#waitUntilSteady(a, version, 0);
+      if (a.admin) await step('Adding the administrator …', () => this.#addAdministrator(a));
       const result = { version, ...await this.#openAsOthers(a) };
       await writeWhole(record, `${JSON.stringify(installed, null, 2)}\n`);
       return result;
@@ -211,6 +233,11 @@ export class Setup {
       for (const back of undo.reverse()) { try { await back(); } catch (x) { left.push(x.message); } }
       throw Object.assign(new SetupError(`Archivon was not installed: ${e.message}${why}${left.length ? `\nThis could not be taken back: ${left.join('; ')}` : '\nEverything is as it was before.'}`), { cause: e });
     }
+  }
+
+  async #addAdministrator({ data, databasePort, admin }) {
+    const db = new Database(ownUri({ dataDir: data, database: { own: { port: databasePort } } }));
+    try { await new Accounts(db).addUser({ ...admin, role: 'administrator' }, { username: 'setup' }); } finally { await db.close(); }
   }
 
   /** The file for other computers, and whether HTTPS works with the name that people will type. */
@@ -288,7 +315,7 @@ export class Setup {
   }
 
   /** The folders that the service writes into, for another account. */
-  async foldersOf(program) { const i = await this.#installed(program); return { name: i.name, folders: [...new Set([i.data, i.workDir, i.backupDir].filter((d) => d && existsSync(d)))] }; }
+  async foldersOf(program) { const i = await this.#installed(program); return { name: i.name, folders: [...new Set([i.data, i.workDir, i.backupDir, i.recordings].filter((d) => d && existsSync(d)))] }; }
 
   /**
    * Changes to the version in this package. If it doesn't run well, the old one comes back by itself.
@@ -372,7 +399,7 @@ export class Setup {
       }
       if (!(await readdir(i.data)).length) await rm(i.data, { recursive: true }); else stays.push(i.data);
     } else stays.push(i.data);
-    for (const d of [i.workDir, i.backupDir]) if (d && existsSync(d) && !stays.includes(d)) stays.push(d);
+    for (const d of [i.workDir, i.backupDir, i.recordings]) if (d && existsSync(d) && !stays.includes(d)) stays.push(d);
     this.#say('Removing the program …');
     for (const n of PROGRAM) await rm(path.join(program, n), { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
     // A window that is open in this folder holds it.
@@ -382,7 +409,7 @@ export class Setup {
 }
 
 /** What the installer makes in the program folder. installed.json goes last, so that a broken off removal can be repeated. */
-const PROGRAM = ['versions', 'service', 'for other computers', 'change.json', 'installed.json'];
+const PROGRAM = ['versions', 'mongodb', 'service', 'for other computers', 'change.json', 'installed.json'];
 
 /** What Archivon itself makes in its data folder. The working folder and backups are not here, so they are never removed. */
 const DATA = new Set(['app.json', 'settings.json', 'sources.json', 'locations.json', 'alerts.json', 'secrets.json', 'branding', 'certificate', 'database', 'logs', 'state', 'reports']);
