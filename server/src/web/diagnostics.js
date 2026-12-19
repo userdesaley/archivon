@@ -62,7 +62,8 @@ export class Diagnostics {
   async versions() {
     const mongodb = await this.#c.db.version().catch(() => null);
     this.#versions ??= await this.#c.ask('recorder', 'versions').catch(() => null);
-    return { archivon: VERSION, node: process.versions.node, ffmpeg: this.#versions?.ffmpeg ?? null, mongodb, windows: `${os.version()} ${os.release()}`, memoryGb: Math.round(os.totalmem() / 1e9), freeMemoryGb: Math.round(os.freemem() / 1e8) / 10, processors: os.cpus().length, computerUpS: Math.round(os.uptime()) };
+    const { certificate, backup } = this.#c.getState().own ?? {};
+    return { certificate: certificate ?? null, backup: backup ?? null, archivon: VERSION, node: process.versions.node, ffmpeg: this.#versions?.ffmpeg ?? null, mongodb, windows: `${os.version()} ${os.release()}`, memoryGb: Math.round(os.totalmem() / 1e9), freeMemoryGb: Math.round(os.freemem() / 1e8) / 10, processors: os.cpus().length, computerUpS: Math.round(os.uptime()) };
   }
 
   /** The names of the logs that this user may read. The log of a part names every camera, so it is not for limited users. */
@@ -86,7 +87,7 @@ export class Diagnostics {
     const json = (x) => JSON.stringify(x);
     const lines = [
       `Archivon report, ${new Date().toISOString()}`, 'Addresses, user names and the database were taken out.',
-      ...title('versions'), ...Object.entries(versions).map(([k, v]) => `${k}: ${v}`),
+      ...title('versions'), ...Object.entries(versions).map(([k, v]) => `${k}: ${typeof v === 'object' ? json(v) : v}`),
       ...title('parts'), ...status.parts.map(json),
       ...title('problems'), json([...status.recording.problems, ...(status.storage?.problems ?? [])]),
       ...title('cameras'), ...status.recording.cameras.map(({ id, name: _, ...x }) => { void _; return `${slugs.get(id) ?? id}: ${json(x)}`; }),

@@ -1,5 +1,6 @@
 // Drives a real, hidden browser with an empty profile. Chrome and Edge understand CDP, Firefox understands WebDriver BiDi.
 import { spawn } from 'node:child_process';
+import { createHash, X509Certificate } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -34,13 +35,17 @@ async function connect(url) {
   }) };
 }
 
+/** The fingerprint of the key in a certificate. */
+export const keyOf = (pem) => createHash('sha256').update(new X509Certificate(pem).publicKey.export({ type: 'spki', format: 'der' })).digest('base64');
+
 export const installed = (name) => PROGRAMS[name].some((p) => existsSync(p));
 
 /**
+ * `trust`: keys of certificates, from `keyOf`, that Chrome and Edge accept. Nothing is installed in Windows.
  * `onOpen` gets it at once, so that it can be closed when starting fails.
  * {evaluate(js), go(url), key(name, {shift}), type(text), until(what, js), problems(), close()}
  */
-export async function openBrowser(name, onOpen, { width = 1360, height = 900 } = {}) {
+export async function openBrowser(name, onOpen, { width = 1360, height = 900, trust = [] } = {}) {
   const profile = mkdtempSync(path.join(tmpdir(), 'archivon-browser-'));
   const port = await freePort();
   const program = PROGRAMS[name].find((p) => existsSync(p));
@@ -50,7 +55,7 @@ export async function openBrowser(name, onOpen, { width = 1360, height = 900 } =
       .map((l) => { const [k, v] = l.split('='); return `user_pref("${k}", ${v});`; }).join('\n'));
   }
   const args = firefox ? ['--headless', '--no-remote', '--profile', profile, `--remote-debugging-port=${port}`, `--width=${width}`, `--height=${height}`]
-    : [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, '--headless=new', '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required', '--mute-audio', '--disable-background-networking', '--disable-sync', '--disable-component-update', `--window-size=${width},${height}`, 'about:blank'];
+    : [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, '--headless=new', '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required', '--mute-audio', '--disable-background-networking', '--disable-sync', '--disable-component-update', ...(trust.length ? [`--ignore-certificate-errors-spki-list=${trust.join(',')}`] : []), `--window-size=${width},${height}`, 'about:blank'];
   const child = spawn(program, args, { stdio: 'ignore' });
   const b = {};
   b.close = async () => {

@@ -108,13 +108,13 @@ export async function signIn(url, user) {
   return res.headers.get('set-cookie').split(';')[0];
 }
 
-export async function startArchivon(t, dir, sources, { database, locations } = {}) {
+export async function startArchivon(t, dir, sources, { database, locations, network } = {}) {
   database ??= (await startDatabase(t)).uri('app');
   if (sources) writeFileSync(path.join(dir, 'sources.json'), JSON.stringify(sources));
   if (locations) writeFileSync(path.join(dir, 'locations.json'), JSON.stringify(locations));
   const port = await freePort();
   const file = path.join(dir, 'app.json');
-  writeFileSync(file, JSON.stringify({ ...settings({ web: { port } }), database: { uri: database } }));
+  writeFileSync(file, JSON.stringify({ ...settings({ web: { port, ...(network ? { network } : {}) } }), database: { uri: database } }));
   const app = runArchivon(t, file);
   app.file = file;
   app.url = `http://127.0.0.1:${port}/`;

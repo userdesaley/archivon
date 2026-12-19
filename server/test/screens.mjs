@@ -1,10 +1,10 @@
 // Uses the administration screens in real browsers, with a running Archivon: npm run test:browsers
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { installed, openBrowser } from './browser.mjs';
-import { ADMIN, camera, cleanup, freeUdpPort, makeVideo, send, startArchivon, startDatabase, tempDir, waitFor } from './helpers.js';
+import { installed, keyOf, openBrowser } from './browser.mjs';
+import { ADMIN, camera, cleanup, freePort, freeUdpPort, makeVideo, send, startArchivon, startDatabase, tempDir, waitFor } from './helpers.js';
 import { rtspCamera, withLogin } from './made-up-cameras.js';
 
 const PAGES = ['overview', 'playback', 'alerts', 'cameras', 'storage', 'users', 'roles', 'audit', 'settings', 'diagnostics'];
@@ -32,13 +32,17 @@ describe('administration in real browsers', () => {
       .map((cameras, i) => ({ id: `earlier-${i}`, rule: 'camera-offline', level: 'urgent', key: null, name: null, detail: null, since: cameras[0].since, startedAt: cameras[0].since, ...none, endedAt: cameras[0].endedAt, times: 1, cameras }));
     mkdirSync(path.join(dir, 'state'), { recursive: true });
     writeFileSync(path.join(dir, 'state', 'alerts.json'), JSON.stringify({ alerts: earlier, pauses: [], dirty: earlier.map((a) => a.id), restarts: {} }));
-    c.app = await startArchivon(suite, dir, c.cameras, { database: uri, locations: [{ id: '00000000-0000-4000-8000-0000000000aa', name: 'Main', root: c.root, default: true }] });
+    // Over HTTPS, with the certificate that Archivon makes itself, as people on other computers open it.
+    const network = { host: '127.0.0.1', port: await freePort(), names: ['nvr.localhost'], certificate: 'own' };
+    c.app = await startArchivon(suite, dir, c.cameras, { network, database: uri, locations: [{ id: '00000000-0000-4000-8000-0000000000aa', name: 'Main', root: c.root, default: true }] });
+    c.url = `https://nvr.localhost:${network.port}/`;
+    c.trust = [keyOf(readFileSync(path.join(dir, 'certificate', 'server.crt')))];
     await waitFor('both to record', async () => (await c.app.health())?.recording.cameras.every((x) => x.state === 'healthy'));
   });
 
   for (const name of (process.env.BROWSERS ?? 'Chrome').split(',')) {
     test(name, { skip: installed(name) ? false : 'not installed' }, async (t) => {
-      const b = await openBrowser(name, (x) => cleanup(t, () => x.close()));
+      const b = await openBrowser(name, (x) => cleanup(t, () => x.close()), { trust: c.trust });
       const tag = name.toLowerCase();
       const q = JSON.stringify;
       const fill = (selector, value) => b.evaluate(`(() => { const i = document.querySelector(${q(selector)}); i.value = ${q(value)}; i.dispatchEvent(new Event(i.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true })); })()`);
@@ -49,17 +53,18 @@ describe('administration in real browsers', () => {
       const row = (text) => `[...document.querySelectorAll('main tbody tr')].find((x) => x.textContent.includes(${q(text)}))`;
       const shows = (text, what = text) => b.until(what, `document.querySelector('main').innerText.includes(${q(text)}) || [...document.querySelectorAll('dialog[open], .toast')].some((x) => x.innerText.includes(${q(text)}))`, 20_000).catch(async (x) => { throw new Error(`${x.message}; the screen says: ${await b.evaluate("([...document.querySelectorAll('dialog[open]')].at(-1) ?? document.querySelector('main')).innerText.slice(0, 1500)")}`); });
       const closed = () => b.until('the window to close', "!document.querySelector('dialog[open]')");
-      const open = async (page) => { await b.go(c.app.url + page); await b.until(page, "!!document.querySelector('main h1, main .search')"); };
+      const open = async (page) => { await b.go(c.url + page); await b.until(page, "!!document.querySelector('main h1, main .search')"); };
 
       await t.test('after signing in, the overview comes first', async () => {
-        await b.go(c.app.url);
+        await b.go(c.url);
         await b.until('the login', "!!document.querySelector('input[name=username]')");
         await b.evaluate("(localStorage.setItem('language', 'en'), 1)");
-        await b.go(c.app.url);
+        await b.go(c.url);
         await b.until('the login', "!!document.querySelector('input[name=username]')");
         await fill('input[name=username]', ADMIN.username); await fill('input[name=password]', ADMIN.password);
         await b.evaluate("document.querySelector('.login .primary').click()");
         await shows('2 Healthy');
+        assert.deepEqual(await b.evaluate('[location.protocol, isSecureContext, document.cookie]'), ['https:', true, ''], 'no script can read the cookie');
       });
 
       await t.test('a camera: mistakes stay in the form, it is tried, saved, shown as text, and removed', async () => {
@@ -177,7 +182,7 @@ describe('administration in real browsers', () => {
       await t.test('a given password is good for one sign-in, and then a new one must be chosen', async () => {
         const send = (p, body) => b.evaluate(`fetch('${p}', { method: 'POST', headers: { 'content-type': 'application/json', 'x-archivon': '1' }, body: ${q(JSON.stringify(body))} }).then((r) => r.status)`);
         const login = async (password) => {
-          await b.go(c.app.url);
+          await b.go(c.url);
           await b.until('the login', "!!document.querySelector('input[name=username]:not(.unseen)')");
           await fill('input[name=username]', `dana-${tag}`); await fill('input[name=password]', password);
           await b.evaluate("document.querySelector('.login .primary').click()");
@@ -185,7 +190,7 @@ describe('administration in real browsers', () => {
         await send('api/sign-out', {});
         await login(ADMIN.password);
         await b.until('the demand', "document.querySelector('.login h2')?.textContent === 'Choose a new password' && !document.querySelector('nav')");
-        await b.go(`${c.app.url}cameras`);
+        await b.go(`${c.url}cameras`);
         await b.until('the demand on every address', "document.querySelector('.login h2')?.textContent === 'Choose a new password'");
         const choose = async (after, again = after) => { for (const [n, v] of Object.entries({ before: ADMIN.password, after, again })) await fill(`input[name=${n}]`, v); await b.evaluate("document.querySelector('.login form').requestSubmit()"); };
         await choose(ADMIN.password);

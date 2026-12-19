@@ -1,12 +1,12 @@
 {
   "name": "archivon-server",
-  "version": "0.1.0",
+  "version": "1.0.0-rc.1",
   "description": "Records camera streams and plays them back",
   "license": "MIT",
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.13"
+    "node": ">=22.15"
   },
   "os": [
     "win32"
@@ -20,8 +20,11 @@
     "test:browsers": "npm run build && node --test --test-concurrency=1 --test-timeout=900000 --test-reporter=spec test/browsers.mjs test/screens.mjs",
     "users": "node ../scripts/users.mjs",
     "takeover": "node ../scripts/takeover.mjs",
+    "release": "node ../scripts/build-release.mjs",
+    "backup": "node ../scripts/backup.mjs",
     "pretest": "npm run build",
-    "test": "node --test --test-concurrency=3 --test-timeout=400000 --test-reporter=spec \"test/*.test.js\"",
+    "test": "node --test --test-concurrency=3 --test-timeout=400000 --test-reporter=spec \"test/*.test.js\" && npm run test:installer",
+    "test:installer": "node --test --test-concurrency=1 --test-timeout=900000 --test-reporter=spec test/installer.mjs",
     "lint": "eslint .",
     "check-clean": "node ../scripts/check-clean.mjs .."
   },

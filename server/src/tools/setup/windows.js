@@ -1,0 +1,111 @@
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { statfs } from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
+const SYSTEM = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
+const exe = (name) => path.join(SYSTEM, name);                    // never a program with the same name from somewhere else
+const POWERSHELL = path.join(SYSTEM, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+
+/** The number by which Windows knows the account of a service. It follows from the name, also before the service exists. */
+export function serviceSid(name) {
+  const h = createHash('sha1').update(Buffer.from(name.toUpperCase(), 'utf16le')).digest();
+  return `S-1-5-80-${[0, 4, 8, 12, 16].map((i) => h.readUInt32LE(i)).join('-')}`;
+}
+
+/** Everything the installer does with Windows. The tests use another one that changes nothing on the computer. */
+export class Windows {
+  async #run(file, args, options = {}) {
+    try {
+      return (await run(file, args, { windowsHide: true, timeout: 180_000, maxBuffer: 1 << 22, ...options })).stdout;
+    } catch (e) {
+      throw new Error(`${path.basename(file)} ${args[0] ?? ''}: ${(String(e.stdout ?? '') + String(e.stderr ?? '')).trim().slice(0, 400) || e.message}`, { cause: e });
+    }
+  }
+
+  /** Values go through the environment, so nothing in them can become a command. */
+  #powershell(script, env = {}) { return this.#run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = 'Stop'; ${script}`], { env: { ...process.env, ...env } }); }
+
+  async isAdministrator() { try { await this.#run(exe('fltmc.exe'), []); return true; } catch { return false; } }
+
+  /** {build, x64, net}: Windows 10 and Server 2016 have the build 14393 or later. `net` is the release of .NET Framework. */
+  async system() {
+    const out = await this.#run(exe('reg.exe'), ['query', 'HKLM\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full', '/v', 'Release']).catch(() => '');
+    return { build: Number(os.release().split('.')[2]), x64: os.arch() === 'x64', net: Number(out.match(/Release\s+REG_DWORD\s+(0x[0-9a-f]+)/i)?.[1] ?? 0) };
+  }
+
+  addresses() { return Object.values(os.networkInterfaces()).flat().filter((i) => i.family === 'IPv4' && !i.internal).map((i) => i.address); }
+  hostName() { return os.hostname().toLowerCase(); }
+
+  async freeBytes(folder) {
+    for (let d = path.resolve(folder); ; d = path.dirname(d)) {
+      try { const s = await statfs(d); return s.bavail * s.bsize; } catch (e) { if (path.dirname(d) === d) throw e; }
+    }
+  }
+
+  isPortFree(port, host = '127.0.0.1') {
+    return new Promise((resolve) => { const s = net.createServer(); s.once('error', () => resolve(false)); s.listen({ port, host, exclusive: true }, () => s.close(() => resolve(true))); });
+  }
+
+  // --- the service
+
+  /** 'running', 'stopped', another state, or null when there is no such service. The numbers are the same in every language. */
+  async serviceState(name) {
+    let out;
+    try { out = await this.#run(exe('sc.exe'), ['query', name]); } catch (e) { if (/1060/.test(e.message)) return null; throw e; }
+    // "name : number WORD": first the type, then the state.
+    const state = [...out.matchAll(/:\s+([0-9a-f]+)\s+[A-Z_]+/g)][1]?.[1];
+    return { 1: 'stopped', 2: 'starting', 3: 'stopping', 4: 'running' }[state] ?? 'unknown';
+  }
+
+  /** `wrapper` is WinSW with its settings beside it. The service runs as an account of its own without a password. */
+  async createService(name, wrapper) {
+    await this.#run(wrapper, ['install']);
+    await this.#run(exe('sc.exe'), ['config', name, 'obj=', `NT SERVICE\\${name}`]);
+    await this.#run(exe('sc.exe'), ['sidtype', name, 'unrestricted']);
+  }
+
+  async deleteService(name) { await this.#run(exe('sc.exe'), ['delete', name]); }
+  async startService(name) { await this.#run(exe('sc.exe'), ['start', name]); }
+
+  async stopService(name, limitMs = 150_000) {
+    if (['stopped', null].includes(await this.serviceState(name))) return;
+    await this.#run(exe('sc.exe'), ['stop', name]).catch((e) => { if (!/1062/.test(e.message)) throw e; });
+    for (const end = Date.now() + limitMs; Date.now() < end;) {
+      if (await this.serviceState(name) === 'stopped') return;
+      await new Promise((resolve) => { setTimeout(resolve, 500); });
+    }
+    throw new Error(`the service ${name} did not stop in time`);
+  }
+
+  // --- rights
+
+  /**
+   * Only Windows itself, administrators and, when it is given, the service. Numbers instead of names, because names
+   * differ by language. Windows accepts the number of a service only when the service exists.
+   */
+  async protect(folder, service = null) {
+    await this.#run(exe('icacls.exe'), [folder, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', ...(service ? ['/grant:r', `*${serviceSid(service)}:(OI)(CI)M`] : []), '/Q']);
+  }
+
+  /** Lets the service write into a folder of somebody else. Everything that was allowed before stays. */
+  async allow(folder, service) { await this.#run(exe('icacls.exe'), [folder, '/grant', `*${serviceSid(service)}:(OI)(CI)M`, '/Q']); }
+
+  /** The same for an ordinary account, such as ORGANISATION\\archivon. */
+  async allowAccount(folder, account) { await this.#run(exe('icacls.exe'), [folder, '/grant', `${account}:(OI)(CI)M`, '/Q']); }
+
+  // --- firewall
+
+  ruleName(service) { return `Archivon (${service})`; }
+
+  /** `from`: 'LocalSubnet', or addresses such as 192.0.2.0/24. Never from everywhere. */
+  async openFirewall(service, port, from) {
+    await this.#powershell('New-NetFirewallRule -DisplayName $env:A_NAME -Group "Archivon" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $env:A_PORT -RemoteAddress ($env:A_FROM -split ",") | Out-Null', { A_NAME: this.ruleName(service), A_PORT: String(port), A_FROM: from.join(',') });
+  }
+
+  async closeFirewall(service) { await this.#powershell('Get-NetFirewallRule -DisplayName $env:A_NAME -ErrorAction SilentlyContinue | Remove-NetFirewallRule', { A_NAME: this.ruleName(service) }); }
+}

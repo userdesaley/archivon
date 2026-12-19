@@ -152,8 +152,9 @@ export class Location extends EventEmitter {
     if (now >= this.#nextUsage) await this.#measure(now);
     if (now >= this.#nextCheck) {
       this.#comparing = true;
-      try { await this.#findMissing(); } finally { this.#comparing = false; }
+      // Set before, so that a wish for another comparison during this one is not lost.
       this.#nextCheck = Date.now() + this.#config.storage.checkHours * 3_600_000;
+      try { await this.#findMissing(); } catch (e) { this.#nextCheck = 0; throw e; } finally { this.#comparing = this.#nextCheck === 0; }
       this.#nextUsage = 0;
     }
     return moved > 0;
@@ -313,6 +314,7 @@ export class Location extends EventEmitter {
     let unknown = 0;
     let unclear = 0;
     let oldestLeft = Infinity;
+    const leftIn = new Map();                                    // folder -> the oldest file that is still there
     const known = { $in: this.#l.readOnly ? ['stored', 'missing', 'quarantined'] : ['stored', 'missing'] };
     const gone = [];
     const back = [];
@@ -330,8 +332,8 @@ export class Location extends EventEmitter {
       for (const e of entries) {
         const name = path.posix.basename(e.relPath);
         if (e.state !== 'missing') checked += 1;
-        if (names.delete(name)) { oldestLeft = Math.min(oldestLeft, e.startUtc.getTime()); if (e.state === 'missing') back.push(e._id); continue; }
-        if (e.state !== 'missing') gone.push(e);
+        if (names.delete(name)) { oldestLeft = Math.min(oldestLeft, e.startUtc.getTime()); leftIn.set(folder, Math.min(leftIn.get(folder) ?? Infinity, e.startUtc.getTime())); if (e.state === 'missing') back.push(e._id); continue; }
+        if (e.state !== 'missing') gone.push({ ...e, folder });
       }
       const extra = [...names].filter((n) => (this.#l.readOnly ? readName(n) !== null : n.endsWith('.ts'))).map((n) => `${folder}/${n}`);
       if (extra.length) unknown += extra.length - await recordings.countDocuments({ ...here, relPath: { $in: extra } });
@@ -346,7 +348,8 @@ export class Location extends EventEmitter {
     this.#last = { at: Date.now(), ...result };
     // Only exactly what was shown counts as confirmed. If more is missing now, somebody must look again.
     // No new files come into a folder of the old system, so a cleanup tool empties it. It begins with the oldest ones.
-    const emptied = this.#l.readOnly && oldestLeft < Infinity && gone.every((e) => e.startUtc.getTime() < oldestLeft + DAY);
+    // Each camera is judged alone, because the tool may be at work in this moment and have done only some of them.
+    const emptied = this.#l.readOnly && oldestLeft < Infinity && gone.every((e) => e.startUtc.getTime() < (leftIn.get(e.folder) ?? oldestLeft) + DAY);
     if (gone.length > checked * MAX_MISSING && !emptied && !(confirmed && gone.every((e) => confirmed.has(String(e._id))))) {
       if (!this.#tooMany) this.#log.error(result, `far too many files of "${this.#l.name}" are missing at once, nothing was marked`);
       this.#tooMany = { ...result, token: randomUUID(), ids: new Set(gone.map((e) => String(e._id))) };

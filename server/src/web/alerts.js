@@ -84,7 +84,7 @@ export class Alerts {
 
   /** The problems that are there now: {key: {rule, camera?, name?, detail?}}, and which reports are too old to say anything. */
   #look(now) {
-    const { parts, reports } = this.#getState();
+    const { parts, reports, own = {} } = this.#getState();
     const found = new Map();
     const fresh = (name) => reports[name] !== undefined && now - reports[name].at < FRESH_MS[name];
     const add = (rule, id, more = {}) => found.set(`${rule} ${id}`, { rule, ...more });
@@ -125,6 +125,13 @@ export class Alerts {
       else if (p === 'database') add('database', p);
       else if (MISTAKES.includes(p)) add('list-mistake', p, { detail: p });
     }
+    const { certificate, backup } = own;
+    if (certificate && this.#rules.certificate !== false) {
+      const days = certificate.validTo === null ? null : Math.floor((certificate.validTo - now) / DAY);
+      if (certificate.problem) add('certificate', '', { detail: certificate.problem });
+      else if (days !== null && days < this.#rules.certificate) add('certificate', '', { detail: String(days) });
+    }
+    if (backup && this.#rules.backup !== false && now - backup.lastAt > this.#rules.backup * 60 * MINUTE) add('backup', '', { detail: backup.problem });
     for (const p of parts) {
       const r = this.#restarts[p.name] ?? { last: p.restarts, times: [] };
       // A smaller number means that all of Archivon was started again.
@@ -153,7 +160,7 @@ export class Alerts {
     if (rule.startsWith('camera-') || rule === 'recording-paused') return ['cameras'];
     if (rule.startsWith('folder-') || rule === 'many-missing') return ['storage'];
     if (['files-waiting', 'damaged-files'].includes(rule)) return ['indexing'];
-    if (rule === 'part-failing') return [];
+    if (['part-failing', 'certificate', 'backup'].includes(rule)) return [];
     return ['cameras', 'indexing', 'storage'];
   }
 
@@ -176,7 +183,7 @@ export class Alerts {
         const rule = this.#rules[p.rule];
         const since = this.#pending.get(key);
         // Where the number is not a time, reaching it is enough.
-        if (rule === false || now - since < (p.at ?? rule * MINUTE) || now - this.#startedAt < this.#times.quietMs || this.#isPaused(p)) continue;
+        if (rule === false || now - since < (p.at ?? (RULES[p.rule].unit === 'minutes' ? rule * MINUTE : 0)) || now - this.#startedAt < this.#times.quietMs || this.#isPaused(p)) continue;
         this.#begin(key, p, since, now);
       }
       this.#end(found, old, now);

@@ -2,7 +2,7 @@
 
 Archivon records many camera streams around the clock and plays them back in the browser. It runs on Windows as one service. The interface is in Hebrew and English.
 
-> **Early development.** Archivon records cameras, stores the recordings, plays them back after signing in, and is managed in the browser. It was tested with made-up cameras only. HTTPS and the Windows service are still missing.
+> **Release candidate.** Everything below works, but it was tested with made-up cameras only, not yet with real ones, a real network storage, or a hundred cameras at once.
 
 ## What it will and will not do
 
@@ -11,9 +11,16 @@ Archivon records many camera streams around the clock and plays them back in the
 - Show the health of every source and how much disk space is left.
 - It has no live view, and it never deletes recordings.
 
-## Run it
+## Install it on a server
 
-You need Windows, Node.js 22.13 or later, FFmpeg in a folder of `PATH`, and MongoDB 8 installed.
+Archivon comes as one ZIP file with everything except FFmpeg and MongoDB. It runs as a Windows service with HTTPS, a nightly backup, and updates that go back by themselves when something is wrong.
+
+- [Install](docs/install.md): what you need, the installer, certificates, storage folders
+- [Operate](docs/operate.md): updates, backup and restore, finding a fault
+
+## Try it and develop
+
+You need Windows, Node.js 22.15 or later, FFmpeg in a folder of `PATH`, and MongoDB 8 installed.
 
 ```
 cd server
@@ -31,7 +38,7 @@ Then open http://127.0.0.1:8480 and sign in. Press Ctrl+C in the first window to
 
 The first run creates `.dev-data/` with the settings file, the logs, the recordings and a small database of its own. Git ignores that folder. The development start never uses a MongoDB service that runs on this computer.
 
-Archivon accepts connections from the same computer only, because without HTTPS a password could be read on the network.
+The development start accepts connections from the same computer only, because without HTTPS a password could be read on the network.
 
 ### Try it without cameras
 
@@ -198,6 +205,10 @@ This only looks, and writes a report into `reports/` in the data folder. Read it
 | `recorder.workDir` | Where recordings are written. It must be on this computer |
 | `recorder.minFreeGb` | Below this much free space, recording pauses. It continues by itself when there is space again. Nothing is copied to a storage folder with less free space either |
 | `database.uri` | The database, such as `mongodb://127.0.0.1:27017/archivon`. `null`: files stay in the working folder |
+| `database.own` | Instead of `uri`: Archivon runs a MongoDB of its own. `mongod` is the path of the program, `port` is 27217 unless you set another |
+| `web.port` | The port on this computer, without HTTPS. Other computers never reach it |
+| `web.network` | For other computers, always with HTTPS: `port`, `names` (what people type), and `certificate`. That is `"own"`, or `{"pfx": "…", "passphrase": "…"}`, or `{"cert": "…", "key": "…"}`. Without `web.network` only this computer can open Archivon |
+| `backup.dir`, `backup.hour`, `backup.keep` | The folder for nightly backups, the hour, and how many stay. `null` as the folder: no backup |
 | `access.idleHours`, `access.maxDays` | When a user must sign in again |
 | `access.auditPlayback` | `false`: don't note who played what |
 | `access.auditDays` | How long the audit log is kept |
@@ -209,12 +220,13 @@ This only looks, and writes a report into `reports/` in the data folder. Read it
 
 | Command, in `server/` | Does |
 |---|---|
-| `npm test` | Runs all tests, in about three minutes. They start small databases of their own. Use PowerShell or Command Prompt: some terminals block Ctrl+C, and one check is then skipped |
+| `npm test` | Runs all tests, in about ten minutes. The last part, `npm run test:installer`, builds the package and installs, updates and removes it without touching Windows. They start small databases of their own. Use PowerShell or Command Prompt: some terminals block Ctrl+C, and one check is then skipped |
 | `node test/soak.mjs 30 10` | Records 30 made-up cameras for 10 minutes, checks that nothing is missing in the storage folder, and measures the load |
 | `npm run test:browsers` | Signs in, searches, plays and uses every screen in a hidden Chrome window, in about four minutes. `BROWSERS=Edge,Firefox` chooses others |
 | `node test/soak.mjs 30 5 0 old` | The same while 3000 files of an older system are taken over |
 | `node test/soak.mjs 30 5 0 mixed` | The same with cameras of all types, while others have a wrong password or come and go |
 | `node test/soak.mjs 30 5 25 changes` | The same with 25 viewers, while other cameras are added, changed and removed |
+| `npm run release` | Makes the ZIP file for a server in `dist/`. The first time it fetches Node.js and WinSW and compares their fingerprints |
 | `npm run lint` | Looks for mistakes in the code |
 | `npm run check-clean` | Looks for passwords, real addresses and other things that must not be published |
 
@@ -226,7 +238,7 @@ git config core.hooksPath .githooks
 
 ## How it is built
 
-A supervisor starts four separate programs, so a problem in one does not stop the others:
+A supervisor starts four separate programs, so a problem in one does not stop the others. On a server it also starts the database first and stops it last:
 
 | Part | Task |
 |---|---|

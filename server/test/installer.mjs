@@ -1,0 +1,285 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { cpSync, createWriteStream, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { after, before, describe, test } from 'node:test';
+import { buildRelease } from '../../scripts/build-release.mjs';
+import { findMongod } from '../../scripts/mongod.mjs';
+import { Accounts } from '../src/shared/accounts.js';
+import { Database } from '../src/shared/database.js';
+import { ownUri } from '../src/shared/own-database.js';
+import { Setup, serviceXml } from '../src/tools/setup/setup-work.js';
+import { serviceSid, Windows } from '../src/tools/setup/windows.js';
+import { ADMIN, cleanup, freePort, isAlive, press, signIn, tempDir, waitFor } from './helpers.js';
+
+const sha = (f) => createHash('sha256').update(readFileSync(f)).digest('hex');
+const FFMPEG = process.env.ARCHIVON_TEST_FFMPEG ?? 'C:\\ffmpeg\\bin';
+
+/** The real program in real processes, but no service of Windows, no rights and no firewall. */
+class TestWindows extends Windows {
+  services = new Map(); done = []; fail = null; admin = true; facts = { build: 20348, x64: true, net: 528040 }; free = 1e12;
+
+  #do(what, ...more) { this.done.push([what, ...more]); if (this.fail === what) throw new Error(`made to fail: ${what}`); }
+  async isAdministrator() { return this.admin; }
+  async system() { return this.facts; }
+  async freeBytes() { return this.free; }
+  async serviceState(name) { const s = this.services.get(name); return s ? (s.child ? 'running' : 'stopped') : null; }
+  async createService(name, wrapper) { this.services.set(name, { wrapper, child: null }); this.#do('create', name); }
+  async deleteService(name) { this.#do('delete', name); this.services.delete(name); }
+  async protect(folder, name) { this.#do('protect', folder, name); }
+  async allow(folder, name) { this.#do('allow', folder, name); }
+  async openFirewall(name, port, from) { this.#do('open', name, port, from); }
+  async closeFirewall(name) { this.#do('close', name); }
+
+  /** As WinSW does it: what the XML file says, in a console of its own. */
+  async startService(name) {
+    this.#do('start', name);
+    const s = this.services.get(name);
+    const xml = readFileSync(s.wrapper.replace(/exe$/, 'xml'), 'utf8');
+    const value = (tag) => xml.match(new RegExp(`<${tag}>([^<]*)</${tag}>`))[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+    assert.ok(existsSync(s.wrapper) && value('stopparentprocessfirst') === 'true');
+    s.child = spawn(value('executable'), [value('arguments')], { argv0: `"${value('executable')}"`, cwd: value('workingdirectory'), windowsVerbatimArguments: true, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    // A pipe, not the file itself: with an open file Node.js would share the console of the tests, and stopping would stop them too.
+    s.child.stderr.pipe(createWriteStream(path.join(value('logpath'), `${name}.err.log`)));
+    s.ended = new Promise((resolve) => { s.child.once('exit', resolve); });
+    s.ended.then(() => { s.child = null; });
+  }
+
+  async stopService(name) {
+    this.done.push(['stop', name]);
+    const s = this.services.get(name);
+    if (!s?.child) return;
+    await press('break', s.child.pid).catch(() => {});             // a broken version may end by itself at this moment
+    await s.ended;
+  }
+}
+
+let built; let shelf;
+before(async () => {
+  shelf = path.resolve(import.meta.dirname, '..', '..', 'dist', `test-${process.pid}`);
+  built = await buildRelease({ out: shelf, version: '1.0.0', zip: false, ui: false });
+});
+after(() => rmSync(shelf, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }));
+
+/** The same package with another version, and with changed files: {path: (text) => text}. */
+function other(version, changes = {}) {
+  const from = path.join(built.folder, 'program');
+  const to = path.join(shelf, version);
+  const manifest = JSON.parse(readFileSync(path.join(from, 'manifest.json'), 'utf8'));
+  manifest.version = version;
+  const all = { 'server/package.json': (s) => s.replace('"version": "1.0.0"', `"version": "${version}"`), ...changes };
+  for (const f of Object.keys(manifest.files)) {
+    mkdirSync(path.dirname(path.join(to, f)), { recursive: true });
+    if (!all[f]) { linkSync(path.join(from, f), path.join(to, f)); continue; }
+    const [a, b] = [readFileSync(path.join(from, f), 'utf8')].flatMap((s) => [s, all[f](s)]);
+    assert.notEqual(a, b, f);
+    writeFileSync(path.join(to, f), b);
+    manifest.files[f] = sha(path.join(to, f));
+  }
+  writeFileSync(path.join(to, 'manifest.json'), JSON.stringify(manifest));
+  return to;
+}
+
+/** A package with two files, for everything that ends before the program starts. */
+function small() {
+  const to = path.join(shelf, 'small');
+  if (existsSync(to)) return to;
+  const files = Object.fromEntries(['server/package.json', 'service/winsw.exe'].map((f) => { mkdirSync(path.dirname(path.join(to, f)), { recursive: true }); cpSync(path.join(built.folder, 'program', f), path.join(to, f)); return [f, sha(path.join(to, f))]; }));
+  writeFileSync(path.join(to, 'manifest.json'), JSON.stringify({ version: '1.0.0', files }));
+  return to;
+}
+
+async function create(t) {
+  const dir = tempDir(t);
+  const c = { dir, windows: new TestWindows(), said: [] };
+  c.answers = {
+    name: 'archivon-x', title: 'Archivon X', program: path.join(dir, 'Program Files', 'Archivon'), data: path.join(dir, 'Data'), workDir: path.join(dir, 'Data', 'work'), backupDir: path.join(dir, 'backups'),
+    localPort: await freePort(), databasePort: await freePort(), mongod: findMongod(), ffmpegDir: FFMPEG, network: { port: await freePort(), names: ['nvr.example.test', '127.0.0.1'], certificate: 'own' }, firewall: ['LocalSubnet'],
+  };
+  c.setup = (source = path.join(built.folder, 'program'), times = {}) => new Setup({ windows: c.windows, source, logCopies: dir, say: (s) => { c.said.push(s); if (process.env.SAY) console.log(new Date().toISOString().slice(14, 23), s); }, times: { startMs: 90_000, steadyMs: 3_000, lookMs: 200, ...times } });
+  c.file = (...p) => path.join(c.answers.program, ...p);
+  c.url = `http://127.0.0.1:${c.answers.localPort}/`;
+  c.uri = () => ownUri({ dataDir: c.answers.data, database: { own: { port: c.answers.databasePort } } });
+  c.running = () => JSON.parse(readFileSync(path.join(c.answers.data, 'state', 'running.json'), 'utf8'));
+  c.version = async () => { const cookie = await signIn(c.url, ADMIN); return (await (await fetch(`${c.url}api/status`, { headers: { cookie } })).json()); };
+  c.addAdmin = async () => { const db = new Database(c.uri()); try { await new Accounts(db, { cost: 4 }).addUser({ ...ADMIN, role: 'administrator' }); } finally { await db.close(); } };
+  c.logs = () => readdirSync(path.join(c.answers.data, 'logs')).filter((f) => f.includes('supervisor')).map((f) => readFileSync(path.join(c.answers.data, 'logs', f), 'utf8')).join('');
+  cleanup(t, () => c.windows.stopService(c.answers.name));
+  return c;
+}
+
+test('the number of a service account is the one that Windows uses', () => {
+  for (const name of ['TrustedInstaller', 'archivon', 'archivon-test']) {
+    assert.ok(execFileSync('sc.exe', ['showsid', name], { encoding: 'utf8', windowsHide: true }).includes(serviceSid(name)), name);
+  }
+});
+
+test('Windows is read correctly, and a protected folder is open for nobody else', async (t) => {
+  const w = new Windows();
+  assert.equal(await w.serviceState('archivon-does-not-exist'), null);
+  assert.equal(await w.serviceState('Dnscache'), 'running');
+  const s = await w.system();
+  assert.ok(s.build > 14393 && s.x64 && s.net > 394254, JSON.stringify(s));
+  assert.ok(await w.freeBytes(path.join(tempDir(t), 'not', 'there', 'yet')) > 0);
+  const dir = path.join(tempDir(t), 'protected');
+  mkdirSync(dir);
+  cleanup(t, () => execFileSync('icacls.exe', [dir, '/reset', '/Q'], { windowsHide: true }));
+  await w.protect(dir);
+  // A service that every Windows has, because only an account that exists is accepted.
+  await assert.rejects(w.protect(dir, 'archivon-does-not-exist'));
+  await w.protect(dir, 'Dnscache');
+  const list = execFileSync('powershell.exe', ['-NoProfile', '-Command', '(Get-Acl -LiteralPath $env:A_DIR).Sddl'], { encoding: 'utf8', windowsHide: true, env: { ...process.env, A_DIR: dir } }).trim();
+  const rules = list.slice(list.indexOf('D:')).match(/\([^)]+\)/g).sort();
+  assert.match(list, /D:P/, 'nothing comes from the folder above');
+  assert.deepEqual(rules.map((r) => r.split(';').at(-1).slice(0, -1)).sort(), ['BA', serviceSid('Dnscache'), 'SY'].sort());
+});
+
+test('special signs in paths can not break the settings of the service', () => {
+  const xml = serviceXml({ name: 'a', title: 'A & B <x>', program: 'C:\\R&D "x"', data: 'C:\\d', version: '1.0.0' });
+  assert.match(xml, /A &amp; B &lt;x&gt;/);
+  assert.doesNotMatch(xml.replace(/&(?:amp|lt|gt|quot);/g, ''), /&/);
+});
+
+describe('installer', { concurrency: 1 }, () => {
+  test('it finds everything that is missing, and changes nothing', async (t) => {
+    const c = await create(t);
+    const look = async (over, w = {}) => { Object.assign(c.windows, { admin: true, facts: { build: 20348, x64: true, net: 528040 }, free: 1e12 }, w); return (await c.setup().look({ ...c.answers, ...over })).problems.join('\n'); };
+    assert.equal(await look({}), '');
+    for (const [over, facts, text] of [
+      [{ name: 'Bad Name' }, {}, /small letters/], [{}, { admin: false }, /Administrator rights/], [{}, { facts: { build: 9600, x64: true, net: 528040 } }, /Server 2016/], [{}, { facts: { build: 20348, x64: true, net: 0 } }, /\.NET/],
+      [{ ffmpegDir: c.dir }, {}, /FFmpeg can not be used/], [{ mongod: null }, {}, /MongoDB was not found/], [{ mongod: path.join(FFMPEG, 'ffmpeg.exe') }, {}, /MongoDB/], [{}, { free: 1e9 }, /5 GB are needed/],
+      [{ localPort: c.answers.databasePort }, {}, /only once/], [{ workDir: '\\\\server\\share\\work' }, {}, /on this computer/], [{ network: { port: c.answers.network.port, names: [], certificate: 'own' } }, {}, /names/], // clean-ok: made-up
+    ]) assert.match(await look(over, facts), text);
+    const { createServer } = await import('node:net');
+    const s = createServer().listen(c.answers.network.port, '0.0.0.0');
+    await new Promise((resolve) => { s.once('listening', resolve); });
+    assert.match(await look({}), new RegExp(`port ${c.answers.network.port} .* is used`));
+    await new Promise((resolve) => { s.close(resolve); });
+    for (const d of [c.answers.data, c.answers.program]) { mkdirSync(d, { recursive: true }); writeFileSync(path.join(d, 'something.txt'), 'x'); assert.match(await look({}), /has something else in it/); rmSync(d, { recursive: true }); }
+    c.windows.services.set(c.answers.name, {});
+    assert.match(await look({}), /already a service/);
+    c.windows.services.clear();
+    assert.deepEqual([c.windows.done, existsSync(c.answers.program), existsSync(c.answers.data)], [[], false, false]);
+  });
+
+  test('install.ps1 starts the installer of its package and passes its answer on', async (t) => {
+    const c = await create(t);
+    const ps = (...args) => new Promise((resolve) => { let out = ''; const p = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(built.folder, 'install.ps1'), ...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); for (const x of [p.stdout, p.stderr]) x.on('data', (d) => { out += d; }); p.on('close', (code) => resolve({ code, out })); });
+    const help = await ps();
+    assert.deepEqual([help.code, /install\.ps1 check/.test(help.out)], [0, true], help.out);
+    // Without administrator rights, or with a program that is not installed, nothing can be changed.
+    const none = await ps('update', '--program', path.join(c.dir, 'nothing here'));
+    assert.deepEqual([none.code, /is not installed in/.test(none.out)], [1, true], none.out);
+    const check = await ps('check', '--test');
+    assert.match(check.out, /the package is complete[^]*FFmpeg[^]*MongoDB/);
+  });
+
+  test('a damaged package is refused', async (t) => {
+    const c = await create(t);
+    const bad = path.join(c.dir, 'bad');
+    cpSync(small(), bad, { recursive: true });
+    writeFileSync(path.join(bad, 'server', 'package.json'), '{}');
+    await assert.rejects(c.setup(bad).install(c.answers), /damaged: server\/package\.json/);
+    rmSync(path.join(bad, 'manifest.json'));
+    await assert.rejects(c.setup(bad).install(c.answers), /not complete/);
+    assert.ok(!existsSync(c.answers.program));
+  });
+
+  for (const step of ['protect', 'create', 'open', 'start']) {
+    test(`when "${step}" fails, everything is taken back`, async (t) => {
+      const c = await create(t);
+      c.windows.fail = step;
+      await assert.rejects(c.setup(small()).install(c.answers), /not installed: made to fail.*\nEverything is as it was before/);
+      assert.deepEqual([c.windows.services.size, existsSync(c.answers.program), existsSync(c.answers.data), existsSync(c.answers.backupDir)], [0, false, false, false]);
+      if (step === 'start') assert.ok(c.windows.done.some(([w]) => w === 'close'));
+    });
+  }
+
+  test('installing, updating, going back, and removing', async (t) => {
+    const c = await create(t);
+    const { data, program, name } = c.answers;
+    mkdirSync(c.answers.backupDir); writeFileSync(path.join(c.answers.backupDir, 'mine.txt'), 'x');   // in use by somebody
+    const r = await c.setup().install(c.answers);
+    assert.equal(r.address, `https://nvr.example.test:${c.answers.network.port}/`);
+    assert.match(readFileSync(r.authority, 'utf8'), /BEGIN CERTIFICATE/);
+    const order = c.windows.done.filter(([w, f]) => w === 'create' || (w === 'protect' && f === data));
+    assert.deepEqual(order, [['protect', data, undefined], ['create', name], ['protect', data, name]], 'closed for others from the beginning');
+    assert.deepEqual(c.windows.done.find(([, f]) => f === c.answers.backupDir), ['allow', c.answers.backupDir, name]);
+    assert.deepEqual(c.windows.done.find(([w]) => w === 'open'), ['open', name, c.answers.network.port, ['LocalSubnet']]);
+    await c.addAdmin();
+    assert.ok((await c.version()).parts.every((p) => p.state === 'running'));
+    await assert.rejects(c.setup().install(c.answers), /already/);
+    await assert.rejects(c.setup().update(program, { backup: async () => {} }), /installed already/);
+
+    // The service stops Archivon properly: every part by itself, and the database last.
+    await c.windows.stopService(name);
+    const log = c.logs();
+    assert.doesNotMatch(log, /not stop in time|unexpectedly|ended, it is started again/);
+    assert.ok(log.includes('the database has stopped'), log.slice(-1500));
+    await c.windows.startService(name);
+    await waitFor('it runs again', () => c.version().catch(() => null));
+
+    // A good version.
+    const backups = [];
+    const u = await c.setup(other('1.0.1')).update(program, { backup: async (i) => { backups.push(i.version); } });
+    assert.deepEqual([u.from, u.to, backups, c.running().version], ['1.0.0', '1.0.1', ['1.0.0'], '1.0.1']);
+    t.diagnostic(`recording stopped for ${u.stoppedMs} ms`);
+    await c.version();                                            // the users are still there
+
+    // Without a backup nothing changes.
+    await assert.rejects(c.setup(other('1.0.2')).update(program, { backup: async () => { throw new Error('disk full'); } }), /disk full/);
+    assert.equal(c.running().version, '1.0.1');
+
+    // One that doesn't start, and one that breaks after a moment.
+    const dead = other('1.1.0', { 'server/src/supervisor/main.js': (s) => `throw new Error('broken');\n${s}` });
+    await assert.rejects(c.setup(dead, { startMs: 15_000 }).update(program, { backup: async () => {} }), /1\.1\.0 failed, and version 1\.0\.1 runs again[^]*Error: broken/);
+    await c.version();
+    const weak = other('1.1.1', { 'server/src/indexer/main.js': (s) => `${s}\nsetTimeout(() => process.exit(1), 2500);\n` });
+    await assert.rejects(c.setup(weak, { startMs: 20_000, steadyMs: 8_000 }).update(program, { backup: async () => {} }), /1\.1\.1 failed, and version 1\.0\.1 runs again[^]*The last errors were:[^]*indexer: worker stopped unexpectedly[^]*A copy of the logs/);
+    assert.equal(c.running().version, '1.0.1');
+    assert.ok(!existsSync(c.file('change.json')));
+
+    // The power fails in the middle of an update: the next one first goes back.
+    writeFileSync(c.file('change.json'), JSON.stringify({ from: '1.0.1', to: '1.1.0' }));
+    writeFileSync(c.file('service', `${name}.xml`), serviceXml({ ...c.answers, version: '1.1.0' }));
+    await c.setup(other('1.2.0')).update(program, { backup: async (i) => { assert.equal(i.version, '1.0.1'); assert.equal(c.running().version, '1.0.1'); } });
+    assert.equal(c.running().version, '1.2.0');
+    assert.deepEqual(readdirSync(c.file('versions')).sort(), ['1.0.0', '1.0.1', '1.2.0']);
+    await c.version();
+
+    // Removing keeps the data, and a new installation takes it up again.
+    const pids = (await c.version()).parts.map((p) => p.pid);
+    const removed = await c.setup().remove(program);
+    assert.deepEqual(removed.stays.sort(), [data, c.answers.workDir, c.answers.backupDir].sort());
+    assert.ok(!existsSync(program) && existsSync(path.join(data, 'app.json')) && pids.every((p) => !isAlive(p)));
+    assert.equal(c.windows.services.size, 0);
+    const again = await c.setup().earlierAnswers({ ...c.answers, localPort: 1, network: null, firewall: null });
+    assert.deepEqual([again.localPort, again.network.port, again.workDir], [c.answers.localPort, c.answers.network.port, c.answers.workDir]);
+    await c.setup().install({ ...again, firewall: null });
+    await c.version();
+
+    // Removing everything: the recordings, backups and files of others stay.
+    writeFileSync(path.join(data, 'not from Archivon.txt'), 'x');
+    const all = await c.setup().remove(program, { alsoData: true });
+    assert.deepEqual(readdirSync(data).sort(), ['not from Archivon.txt', 'work']);
+    assert.ok(all.stays.includes(data) && existsSync(path.join(c.answers.backupDir, 'mine.txt')));
+  });
+
+  test('an installation that was broken off can be removed, and the tools of the package work', async (t) => {
+    const c = await create(t);
+    const s = c.setup();
+    await s.install(c.answers);
+    const record = JSON.parse(readFileSync(c.file('installed.json'), 'utf8'));
+    writeFileSync(c.file('installed.json'), JSON.stringify({ ...record, unfinished: true }));
+    const app = c.file('versions', '1.0.0');
+    const tool = (...args) => execFileSync(path.join(app, 'node', 'node.exe'), args, { encoding: 'utf8', windowsHide: true, env: { ...process.env, ARCHIVON_CONFIG: path.join(c.answers.data, 'app.json') } });
+    assert.match(tool(path.join(app, 'server', 'src', 'tools', 'backup.js')), /Backup made/);
+    assert.match(tool(path.join(app, 'server', 'src', 'tools', 'users.js'), 'list'), /Roles/);
+    assert.match(tool(path.join(app, 'server', 'src', 'tools', 'setup', 'setup.js')), /install\.ps1 check/);
+    await assert.rejects(c.setup(other('1.0.3')).update(c.answers.program, { backup: async () => {} }), /broken off/);
+    await assert.rejects(c.setup().install(c.answers), /broken off/);
+    await c.setup().remove(c.answers.program);
+    assert.ok(!existsSync(c.answers.program));
+  });
+});

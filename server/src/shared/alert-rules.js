@@ -18,9 +18,11 @@ export const RULES = {
   'damaged-files': { value: 5, unit: 'files', level: 'warning', area: 'storage' },
   database: { value: 2, unit: 'minutes', level: 'urgent', area: 'system' },
   'part-failing': { value: 3, unit: 'times', level: 'urgent', area: 'system' },
+  certificate: { value: 30, unit: 'days', level: 'urgent', area: 'system' },
+  backup: { value: 36, unit: 'hours', level: 'warning', area: 'system' },
   'list-mistake': { value: 5, unit: 'minutes', level: 'warning', area: 'system' },
 };
-export const LIMITS = { minutes: [0, 1440], missing: [1, 59], files: [1, 1000], times: [1, 100] };
+export const LIMITS = { minutes: [0, 1440], missing: [1, 59], files: [1, 1000], times: [1, 100], days: [1, 365], hours: [1, 720] };
 
 /** Rules that somebody changed: {rule: number, or false for "off"}. Returns {rules} or {issues: [{field, code}]}. */
 export function parseRules(value) {

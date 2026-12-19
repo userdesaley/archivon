@@ -647,5 +647,21 @@
   "storage.toCheck": "{files} files are still waiting to be checked. They can be watched already, and their exact times follow bit by bit.",
   "storage.allChecked": "All files were checked.",
   "audit.user-removed": "User removed",
-  "detail.takeover": "From the old system"
+  "detail.takeover": "From the old system",
+  "alert.certificate": "The security certificate needs attention",
+  "alert.backup": "There is no recent backup",
+  "alert.daysLeft": "It ends in {days} days",
+  "rules.days": "Before it ends (days)",
+  "rules.hours": "When the last backup is older than (hours)",
+  "https.file": "The certificate file is missing or can't be read",
+  "https.invalid": "The certificate and key are not valid or don't belong together",
+  "https.name": "The certificate is not for the name of this server",
+  "https.ended": "The certificate has ended. Browsers show a warning",
+  "https.port": "Another program uses the port",
+  "https.address": "The network address can't be used",
+  "backup.failed": "The last backup failed. See the log \"Backup\"",
+  "backup.never": "No backup was made yet",
+  "version.certificate": "Security certificate is valid until",
+  "version.backup": "Last backup",
+  "part.backup": "Backup"
 }

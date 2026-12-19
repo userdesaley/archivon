@@ -6,3 +6,7 @@ dist/
 .env
 app.json
 server/public/
+
+# Programs for the package, fetched by scripts/fetch-vendor.mjs
+/vendor/
+/dist/

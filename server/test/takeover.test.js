@@ -219,7 +219,7 @@ describe('taking over the old system', { concurrency: 4 }, () => {
     await c.take({ recordings: c.old });
     await c.go();
     await c.checked();
-    const compare = async () => { const { lastCheck } = c.place(); c.mover.compare(c.place().id); await waitFor('the comparison', () => c.place().lastCheck?.at !== lastCheck?.at && !c.place().comparing); return c.place(); };
+    const compare = async () => { await waitFor('the one before', () => !c.place().comparing && c.place().lastCheck); const { lastCheck } = c.place(); c.mover.compare(c.place().id); await waitFor('the comparison', () => c.place().lastCheck?.at !== lastCheck?.at && !c.place().comparing); return c.place(); };
     const missing = () => c.db.recordings.countDocuments({ state: 'missing' });
     for (const f of files.slice(0, 12)) rmSync(f);
     assert.equal((await compare()).tooMany, null);

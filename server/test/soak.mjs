@@ -4,9 +4,10 @@
 // With "old", 3000 files of the old system are taken over and checked at the same time.
 // Checks that no minute is missing in the storage folder, and measures what Archivon costs. Not part of "npm test".
 import { execFile, spawn } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { cpus, tmpdir } from 'node:os';
 import path from 'node:path';
+import tls from 'node:tls';
 import { promisify } from 'node:util';
 import { MongoClient } from 'mongodb';
 import { camera, freePort, freeUdpPort, pictures, press, recordings, runArchivon, settings, signIn, startDatabase, waitFor, watchStatus, ADMIN } from './helpers.js';
@@ -70,10 +71,18 @@ const root = path.join(dir, 'recordings');
 writeFileSync(path.join(dir, 'locations.json'), JSON.stringify([{ id: '00000000-0000-4000-8000-00000000000a', name: 'Soak', root, default: true }]));
 const db = await startDatabase(t);
 const port = await freePort();
+// HTTPS=1: everybody watches over HTTPS, as from other computers.
+const network = process.env.HTTPS ? { host: '127.0.0.1', port: await freePort(), names: ['127.0.0.1'], certificate: 'own' } : null;
+const base = network ? `https://127.0.0.1:${network.port}/` : `http://127.0.0.1:${port}/`;
 const file = path.join(dir, 'app.json');
-writeFileSync(file, JSON.stringify({ ...settings({ web: { port } }), database: { uri: db.uri('soak') } }));
+writeFileSync(file, JSON.stringify({ ...settings({ web: { port, ...(network ? { network } : {}) } }), database: { uri: db.uri('soak') } }));
 const app = runArchivon(t, file);
-const health = await watchStatus(`http://127.0.0.1:${port}/`, db.uri('soak'));
+if (network) {
+  const authority = path.join(dir, 'certificate', 'authority.crt');
+  await waitFor('the certificate', () => existsSync(authority) && existsSync(path.join(dir, 'certificate', 'server.crt')));
+  tls.setDefaultCACertificates([readFileSync(authority, 'utf8')]);
+}
+const health = await watchStatus(base, db.uri('soak'));
 
 const begun = Date.now();
 await waitFor('all cameras to record', async () => {
@@ -101,7 +110,7 @@ async function prepareHour() {
   return t0;
 }
 async function view(t0, n) {
-  const url = `http://127.0.0.1:${port}/`;
+  const url = base;
   const cookie = await signIn(url, ADMIN);
   const get = async (p) => { const res = await fetch(url + p, { headers: { cookie } }); if (!res.ok) throw new Error(`${p.slice(0, 20)}: ${res.status}`); return res; };
   const live = new AbortController();
@@ -150,7 +159,7 @@ let mostWaiting = 0;
 let oldest = 0;
 const changes = { stop: false, done: 0, errors: [] };
 async function change() {
-  const url = `http://127.0.0.1:${port}/`;
+  const url = base;
   const cookie = await signIn(url, ADMIN);
   const ask = async (p, body) => {
     const r = await fetch(url + p, body ? { method: 'POST', headers: { cookie, 'x-archivon': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) } : { headers: { cookie } });
@@ -229,8 +238,8 @@ changes.stop = true;
 await changer;
 if (withOld) console.log(`errors of the takeover: ${changes.errors.join(', ') || 'none'}`);
 if (mixed) {
-  const cookie = await signIn(`http://127.0.0.1:${port}/`, ADMIN);
-  const { alerts } = await (await fetch(`http://127.0.0.1:${port}/api/alerts`, { headers: { cookie } })).json();
+  const cookie = await signIn(base, ADMIN);
+  const { alerts } = await (await fetch(`${base}api/alerts`, { headers: { cookie } })).json();
   console.log(`alerts: ${alerts.map((a) => `${a.rule} (${a.cameras?.map((c) => `${c.name}: ${c.detail}`).join(', ') ?? a.name ?? ''})`).join('; ') || 'none'}`);
 }
 if (mixed) console.log(`${changes.done} times a camera went away and came back; the others say: ${(await health())?.recording.cameras.filter((c) => !own.has(c.id)).map((c) => c.cause ?? c.state).join(', ')}`);

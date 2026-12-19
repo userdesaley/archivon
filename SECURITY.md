@@ -1,6 +1,6 @@
 # Security
 
-Archivon is in early development and is not ready for real use.
+Archivon is a release candidate. Nobody outside of the project has examined its security yet.
 
 - Every page and recording needs a signed-in user with the right permission. There is no default password.
 - Nobody can give a permission that they don't have. Only administrators change roles and other administrators.
@@ -11,7 +11,13 @@ Archivon is in early development and is not ready for real use.
 - A camera password is bound to the computer it was given for. Somebody who may change cameras can't send it elsewhere by changing the address.
 - An HTTPS camera needs a trusted certificate, unless this check is turned off for it. For HLS only the first connection of each start is checked, not the pieces that follow.
 - RTSP, HTTP and RTMP without encryption send pictures, and some cameras also the password, readable over the network. Keep cameras in a network of their own.
-- There is no HTTPS yet. Archivon accepts connections from the same computer only, and refuses to start with any other address.
+- Other computers can connect only with HTTPS, TLS 1.3. The address without it works on the same computer only, and Archivon refuses to start with any other.
+- It answers only to the names in its settings. Its cookie is sent only over HTTPS, and other websites can't use it.
+- When Archivon makes its own certificate, its authority can vouch only for the names of this server. Its key stays in the protected data folder.
+- On a server, the service has an account of its own without administrator rights. It can't change the program. Only administrators and the service can open the data folder.
+- Archivon's own database listens on the same computer only and wants a password, which is made at the first start.
+- **Backups contain the camera passwords together with their key,** and the users with their password hashes. Protect their folder like the server itself.
+- The installer is not signed. Compare the fingerprint of the ZIP file. Inside, the installer checks every file against a list, which finds damage but not a forged package.
 - It is meant for a private network or a VPN. Never open it to the internet.
 
 Please report a vulnerability privately to the maintainers through the "Report a vulnerability" button on the repository's Security page, not in a public issue. Leave out real passwords, addresses and recordings.

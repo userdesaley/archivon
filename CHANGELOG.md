@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-rc.1
 
 - Project structure, licence, and a check that keeps private data out of commits.
 - A supervisor that starts the recorder, the indexer and the web server as separate programs, restarts the ones that fail or freeze, and stops them in order.
@@ -25,4 +25,10 @@
 - Fixed: on a very busy computer a part could be ended as frozen while it was still starting.
 - Fixed: saving a small file could fail while another program was reading it.
 - Fixed: good H.265 files were called damaged in a browser that can't play them.
-- A template for a Windows service. It is not used or tested yet.
+- HTTPS for other computers, with a certificate of the organisation or one that Archivon makes and renews. New certificates are used without a restart.
+- A database of its own with a password, started first and stopped last.
+- A backup every night, checked after it is written, and a command that restores it.
+- A package for servers with an installer that looks first, asks, and takes its steps back when one fails. Updates return to the old version by themselves when the new one doesn't run well.
+- Alerts for a certificate that ends soon and for a backup that is missing.
+- Fixed: a cleanup tool that worked during the comparison of a folder could look like many missing files.
+- Fixed: "Compare now" was lost when a comparison was already running.

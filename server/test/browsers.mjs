@@ -2,7 +2,7 @@
 // The pictures carry their own time, so the test sees whether the shown time is true.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { promisify } from 'node:util';
@@ -11,7 +11,8 @@ import { Accounts } from '../src/shared/accounts.js';
 import { parseConfig } from '../src/shared/config.js';
 import { Database } from '../src/shared/database.js';
 import { createApp } from '../src/web/app.js';
-import { installed, openBrowser } from './browser.mjs';
+import { HttpsDoor } from '../src/web/https.js';
+import { installed, keyOf, openBrowser } from './browser.mjs';
 import { camera, cleanup, freePort, settings, startDatabase, tempDir, waitFor } from './helpers.js';
 import { FOLDER, greyOf, makeHour } from './made-up-hour.mjs';
 
@@ -44,7 +45,8 @@ describe('real browsers', () => {
     const dir = tempDir(suite);
     const db = new Database((await startDatabase(suite)).uri('browsers'));
     cleanup(suite, () => db.close());
-    const config = parseConfig(JSON.stringify(settings()), path.join(dir, 'app.json'));
+    const network = { host: '127.0.0.1', port: await freePort(), names: ['nvr.localhost'], certificate: 'own' };
+    const config = parseConfig(JSON.stringify(settings({ web: { network } })), path.join(dir, 'app.json'));
     const root = path.join(dir, 'recordings');
     mkdirSync(path.join(dir, 'state'));
     writeFileSync(path.join(dir, 'state', 'locations.last-good.json'), JSON.stringify([{ id: FOLDER, name: 'Main', root, default: true }]));
@@ -73,20 +75,20 @@ describe('real browsers', () => {
     }
     const accounts = new Accounts(db);
     await accounts.addUser({ username: 'admin', password: PASSWORD, role: 'administrator' });
-    const port = await freePort();
     const app = createApp({ basePath: '/', accounts, db, config, getState: () => ({ parts: [], reports: {} }), log: { error: (e) => c.errors.push(e) } });
-    c.listen = () => new Promise((resolve, reject) => { c.server = app.listen(port, '127.0.0.1', (e) => (e ? reject(e) : resolve())); });
-    c.away = () => new Promise((resolve) => { c.server.close(resolve); c.server.closeAllConnections(); });
+    c.listen = async () => { c.door = new HttpsDoor({ network, dataDir: dir, app, log: { info() {}, error: (e) => c.errors.push(e) } }); await c.door.start(); };
+    c.away = () => c.door.stop();
     await c.listen();
     cleanup(suite, () => c.away());
-    c.url = `http://127.0.0.1:${port}/`;
+    c.url = `https://nvr.localhost:${network.port}/`;
+    c.trust = [keyOf(readFileSync(path.join(dir, 'certificate', 'server.crt')))];
     c.db = db;
   });
 
   for (const name of (process.env.BROWSERS ?? 'Chrome').split(',')) {
     test(name, { skip: installed(name) ? false : 'not installed' }, async (t) => {
       await c.db.throttle.deleteMany({});
-      const b = await openBrowser(name, (x) => cleanup(t, () => x.close()));
+      const b = await openBrowser(name, (x) => cleanup(t, () => x.close()), { trust: c.trust });
       const look = async () => read(await b.evaluate(LOOK));
       const click = (selector) => b.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
       const rate = (r) => b.evaluate(`[...document.querySelectorAll('.rates button')].find((x) => x.textContent === '${r}×').click()`);

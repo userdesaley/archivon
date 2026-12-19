@@ -18,6 +18,8 @@ const CSP = [
   "media-src 'self' blob:", "worker-src 'self'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
 ].join('; ');
 const COOKIE = 'archivon_sid';
+// A browser accepts and sends this one only over HTTPS. Two names, because both ways may be used on the server itself.
+const SAFE_COOKIE = '__Secure-archivon_sid';
 const LOOPBACK = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
 
 /** An answer that is an error on purpose. `code` is the name of the text on the screen. */
@@ -25,16 +27,19 @@ export class Refusal extends Error {
   constructor(status, code) { super(code); this.status = status; this.code = code; }
 }
 
-const tokenOf = (req) => req.headers.cookie?.split(';').map((c) => c.trim()).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
+const cookieOf = (req) => (req.socket.encrypted ? SAFE_COOKIE : COOKIE);
+const tokenOf = (req) => req.headers.cookie?.split(';').map((c) => c.trim()).find((c) => c.startsWith(`${cookieOf(req)}=`))?.slice(cookieOf(req).length + 1);
+const hostOf = (header) => /^(\[[0-9a-f:.]+\]|[^:]+)(?::\d+)?$/i.exec(header ?? '')?.[1].toLowerCase() ?? '';
 
 /** `getState` gives {parts, reports}: what the supervisor and the other parts said last. */
 export function createApp({ basePath, accounts, db, config, getState, ask, log, fileTiming }) {
   const app = express();
+  const names = new Set(config?.web.network?.names ?? []);
   app.disable('x-powered-by');
   app.use((req, res, next) => {
     res.set({ 'Content-Security-Policy': CSP, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-cache' });
     // Another website could point its own name at this computer and then talk to Archivon from the user's browser.
-    if (!LOOPBACK.test(req.headers.host ?? '')) throw new Refusal(421, 'wrong-address');
+    if (!LOOPBACK.test(req.headers.host ?? '') && !(req.socket.encrypted && names.has(hostOf(req.headers.host)))) throw new Refusal(421, 'wrong-address');
     next();
   });
 
@@ -45,11 +50,11 @@ export function createApp({ basePath, accounts, db, config, getState, ask, log, 
   const alerts = new Alerts({ config, db, log, getState, getHour: lastHour && (() => lastHour.get()) });
   const context = {
     brand, secrets: new Secrets(config.dataDir), documents, lastHour, alerts, accounts, db, config, getState, ask, log, fileTiming,
-    ip: (req) => req.socket.remoteAddress ?? '',
+    ip: (req) => (req.socket.remoteAddress ?? '').replace(/^::ffff:/, ''),
     token: tokenOf,
     setCookie(res, token) {
       const age = token ? Math.round(config.access.maxDays * 86_400) : 0;
-      res.append('Set-Cookie', `${COOKIE}=${token ?? ''}; Path=${basePath}; Max-Age=${age}; HttpOnly; SameSite=Strict`);
+      res.append('Set-Cookie', `${cookieOf(res.req)}=${token ?? ''}; Path=${basePath}; Max-Age=${age}; HttpOnly; SameSite=Strict${res.req.socket.encrypted ? '; Secure' : ''}`);
     },
   };
 
@@ -60,7 +65,7 @@ export function createApp({ basePath, accounts, db, config, getState, ask, log, 
       if (method !== 'get') {
         // The cookie is not sent from other websites. This is a second lock: their scripts can't set this header.
         const { origin } = req.headers;
-        if (req.headers['x-archivon'] !== '1' || (origin !== undefined && origin !== `http://${req.headers.host}`)) throw new Refusal(403, 'foreign-request');
+        if (req.headers['x-archivon'] !== '1' || (origin !== undefined && origin !== `${req.socket.encrypted ? 'https' : 'http'}://${req.headers.host}`)) throw new Refusal(403, 'foreign-request');
       }
       if (access !== 'public') {
         if (!accounts) throw new Refusal(503, 'database');

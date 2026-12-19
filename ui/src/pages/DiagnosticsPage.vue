@@ -47,6 +47,8 @@ const more = (l) => Object.entries(l.more).map(([k, v]) => `${k}: ${typeof v ===
       </li></ul></section>
     <section aria-labelledby="g-versions"><h2 id="g-versions">{{ t('diagnostics.versions') }}</h2>
       <dl class="card pad tight"><div v-for="v in VERSIONS" :key="v"><dt>{{ t(`version.${v}`) }}</dt><dd class="break"><bdi dir="ltr" class="mono">{{ data.versions[v] ?? '—' }}</bdi></dd></div>
+        <div v-if="data.versions.certificate"><dt>{{ t('version.certificate') }}</dt><dd><bdi v-if="data.versions.certificate.validTo" dir="ltr" class="mono">{{ when(data.versions.certificate.validTo) }}</bdi><StateMark v-if="data.versions.certificate.problem" look="offline" :text="t(`https.${data.versions.certificate.problem}`)" /></dd></div>
+        <div v-if="data.versions.backup"><dt>{{ t('version.backup') }}</dt><dd><bdi v-if="!data.versions.backup.never" dir="ltr" class="mono">{{ when(data.versions.backup.lastAt) }}</bdi><span v-else class="soft">{{ t('backup.never') }}</span><StateMark v-if="data.versions.backup.problem" look="degraded" :text="t('backup.failed')" /></dd></div>
         <div><dt>{{ t('version.memory') }}</dt><dd><bdi dir="ltr" class="mono">{{ number(data.versions.freeMemoryGb, 1) }} / {{ number(data.versions.memoryGb) }} GB</bdi></dd></div></dl></section>
     <section aria-labelledby="g-logs"><h2 id="g-logs">{{ t('diagnostics.logs') }}</h2>
       <div class="card filters">

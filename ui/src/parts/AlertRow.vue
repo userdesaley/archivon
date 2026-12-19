@@ -18,6 +18,8 @@ function explain(rule, detail) {
   if (detail === null) return null;
   if (rule === 'camera-missing') return t('alert.minutesMissing', { minutes: detail });
   if (rule === 'files-waiting' || rule === 'damaged-files') return t('alert.files', { files: number(Number(detail)) });
+  if (rule === 'certificate') return /^\d+$/.test(detail) ? t('alert.daysLeft', { days: number(Number(detail)) }) : known(`https.${detail}`);
+  if (rule === 'backup') return t('backup.failed');
   return known(`cause.${detail}`, `folder.${detail}`, `warning.${detail}`, `problem.${detail}`, `part.${detail}`);
 }
 const cameras = computed(() => props.alert.cameras ?? []);

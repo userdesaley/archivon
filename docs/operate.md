@@ -1,0 +1,80 @@
+# Operate Archivon
+
+Run the commands in PowerShell, opened with "Run as administrator". `install.ps1` is in the unpacked package, and also in the folder of the installed version.
+
+## Start and stop
+
+```
+Stop-Service archivon
+Start-Service archivon
+```
+
+Stopping takes a few seconds, because Archivon finishes the open recordings and closes its database. Don't end it in the Task Manager. If it happens, up to one minute of each camera can be lost, and the rest is put in order at the next start.
+
+## Update
+
+Unpack the new package and run its installer:
+
+```
+powershell -ExecutionPolicy Bypass -File .\install.ps1 update
+```
+
+It copies the new version beside the old one, makes a backup, and changes over. Recording stops for a few seconds. If the new version doesn't run well within two minutes, the old one comes back by itself and the reason is shown. If the power fails in the middle, run the command again.
+
+The last three versions are kept. To go back by hand, run `update` from the package of the older version.
+
+## Backup
+
+Every night after 3:00, Archivon saves its database, settings, users, camera passwords and certificate in the folder you chose. The last 14 are kept. **Recordings are not included.**
+
+- Put the folder on another disk. A backup on the disk that fails is none.
+- **The backups contain the camera passwords and the key to them.** Let only administrators read them.
+- The Diagnostics screen shows the last one, and an alert appears when there was none for 36 hours.
+
+| Setting in `app.json` | Meaning |
+|---|---|
+| `backup.dir` | The folder. `null` turns the backup off |
+| `backup.hour` | The hour, 0 to 23, in Israel time |
+| `backup.keep` | How many are kept |
+
+Make or check one yourself:
+
+```
+$v = 'C:\Program Files\Archivon\versions\1.0.0'
+$env:ARCHIVON_CONFIG = 'C:\ProgramData\Archivon\app.json'
+& "$v\node\node.exe" "$v\server\src\tools\backup.js"
+& "$v\node\node.exe" "$v\server\src\tools\backup.js" --check D:\Backups\archivon-backup-20260102T010000
+```
+
+## Restore
+
+Everything that was changed since the backup is replaced, also users and passwords. Recordings are not touched. Files that were recorded later stay in the storage folder but are missing in the list.
+
+```
+Stop-Service archivon
+& "$v\node\node.exe" "$v\server\src\tools\backup.js" --restore D:\Backups\archivon-backup-20260102T010000
+Start-Service archivon
+```
+
+The backup is checked completely before anything changes. The settings from before are kept in a folder `before-restore-…`.
+
+**On a new computer:** install Archivon with the same storage folders, then stop it and restore. `app.json` is not replaced, because it has the paths and addresses of that computer. The old one is in the backup, in the folder `files`. Try this once before you need it.
+
+## Find a fault
+
+| What you see | What to do |
+|---|---|
+| The page doesn't open on any computer | `Get-Service archivon`. If it is stopped, start it. If it stops again, read the newest `archivon-supervisor` log and `archivon.err.log` in `C:\ProgramData\Archivon\logs` |
+| It opens on the server, at `http://127.0.0.1:8480/`, but not elsewhere | Look at the certificate on the Diagnostics screen, then at the firewall, then whether the name leads to the server: `Resolve-DnsName <name>` |
+| The browser warns about the certificate | The file of Archivon's own authority is missing on that computer, or somebody typed another name than the one the certificate is for |
+| "This address is not known", although the server answers | The name is missing in `web.network.names` in `app.json`. Add it and restart the service |
+| A camera is offline | The Cameras screen names the reason. "Wrong password" is tried only every five minutes |
+| Recordings wait in the working folder | The storage folder can't be reached, or the service may not write there. See "Storage folders" in [install.md](install.md) |
+| Nobody can sign in | Set a new password: run `users.js password <name>` like `backup.js` above |
+| The database doesn't start | Read `mongod.log`. Recording continues without it, and the files are entered later. If the database is damaged, restore the last backup |
+
+For support, download the report on the Diagnostics screen. It has no passwords, names or addresses of cameras.
+
+## The settings file
+
+`C:\ProgramData\Archivon\app.json` is read only at the start. If it has a mistake, Archivon doesn't start and says which line is wrong in `archivon.err.log`.
