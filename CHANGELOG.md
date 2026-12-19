@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0-rc.2
+## 1.0.0
 
 - Project structure, licence, and a check that keeps private data out of commits.
 - A supervisor that starts the recorder, the indexer and the web server as separate programs, restarts the ones that fail or freeze, and stops them in order.

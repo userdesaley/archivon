@@ -1,6 +1,6 @@
 # Security
 
-Archivon is a release candidate. Nobody outside of the project has examined its security yet.
+Nobody outside of the project has examined its security yet.
 
 - Every page and recording needs a signed-in user with the right permission. There is no default password.
 - Nobody can give a permission that they don't have. Only administrators change roles and other administrators.
