@@ -374,6 +374,31 @@ describe('cameras and storage folders on the screen', () => {
     }
   });
 
+  test('a network folder has a login: it is kept apart, never shown, and only for its own share', async () => {
+    const PASSWORD = 'made-up NAS "only"'; // clean-ok: made-up
+    const share = '\\\\localhost\\archivon-not-there'; // clean-ok: this computer itself
+    const folder = { name: 'NAS', root: `\u202A${share}\\video`, login: 'archivon-nobody' };
+    const version = async () => (await c.admin.get('api/locations')).version;
+    const tried = await c.admin.post('api/locations/check', { root: folder.root, login: folder.login, password: PASSWORD });
+    assert.deepEqual([tried.status, tried.writable, /^(?:login-|unreachable)/.test(tried.login)], [200, false, true], JSON.stringify(tried));
+    assert.deepEqual((await c.admin.post('api/locations/save', { version: await version(), folder })).issues, [{ field: 'password', code: 'missing' }]);
+    const { id } = await c.admin.post('api/locations/save', { version: await version(), folder, password: PASSWORD });
+    const saved = async () => (await c.admin.get('api/locations')).folders.find((f) => f.id === id);
+    assert.deepEqual([(await saved()).root, (await saved()).login, (await saved()).hasPassword], [`${share}\\video`, 'archivon-nobody', true]);
+    await waitFor('the reason', async () => /^(?:login-|unreachable|no-rights)/.test((await saved()).status?.state));
+    // Other changes keep it. Another share needs it again.
+    const change = async (more, password) => c.admin.post('api/locations/save', { version: await version(), folder: { ...folder, id, ...more }, password });
+    assert.equal((await change({ name: 'NAS 2' })).status, 200);
+    assert.deepEqual((await change({ root: '\\\\other.example.test\\video' })).issues, [{ field: 'password', code: 'again' }]); // clean-ok: made-up
+    assert.deepEqual((await c.admin.post('api/locations/check', { id, root: '\\\\other.example.test\\video', login: 'x' })).issues, [{ field: 'password', code: 'again' }]); // clean-ok: made-up
+    const files = () => readdirSync(c.dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && /\.(?:json|log)$/.test(f.name)).map((f) => path.join(f.parentPath, f.name));
+    for (const f of files()) assert.ok(!readFileSync(f, 'utf8').includes('made-up NAS'), f);
+    assert.ok(!JSON.stringify([await c.admin.get('api/locations'), await c.admin.get('api/locations/versions')]).includes('made-up NAS'));
+    assert.ok(readFileSync(path.join(c.dir, 'folder-secrets.json'), 'utf8').includes(id));
+    assert.equal((await c.admin.post('api/locations/remove', { id, version: await version() })).status, 200);
+    assert.ok(!readFileSync(path.join(c.dir, 'folder-secrets.json'), 'utf8').includes(id));
+  });
+
   test('storage folders are checked, added, compared and removed', async () => {
     let list = await c.admin.get('api/locations');
     assert.equal(list.folders[0].name, 'Main');

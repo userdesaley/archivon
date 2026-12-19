@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildNative } from './build-native.mjs';
 import { buildUi } from './build-ui.mjs';
 import { fetchVendor, NODE_VERSION, vendor } from './fetch-vendor.mjs';
 
@@ -45,13 +46,14 @@ function notices(app) {
 export async function buildRelease({ out = path.join(root, 'dist'), version = null, zip = true, ui = true } = {}) {
   await fetchVendor();
   if (ui) buildUi();
+  buildNative();
   const pack = JSON.parse(read(path.join(root, 'server', 'package.json')));
   if (version) pack.version = version;
   const folder = path.join(out, `archivon-${pack.version}`);
   rmSync(folder, { recursive: true, force: true });
   const app = path.join(folder, 'program');
   mkdirSync(path.join(app, 'server'), { recursive: true });
-  for (const d of ['src', 'public']) cpSync(path.join(root, 'server', d), path.join(app, 'server', d), { recursive: true });
+  for (const d of ['src', 'public', 'native']) cpSync(path.join(root, 'server', d), path.join(app, 'server', d), { recursive: true });
   delete pack.devDependencies; delete pack.scripts;
   writeFileSync(path.join(app, 'server', 'package.json'), `${JSON.stringify(pack, null, 2)}\n`);
   for (const d of ['brand', 'i18n', 'config']) cpSync(path.join(root, d), path.join(app, d), { recursive: true });

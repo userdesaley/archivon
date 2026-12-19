@@ -174,7 +174,8 @@ The screen keeps the storage folders in `locations.json` in the data folder. You
 | Field | Meaning |
 |---|---|
 | `id` | Any UUID. It never changes |
-| `root` | A complete local folder or a network path. Windows access comes from the account that runs Archivon |
+| `root` | A complete local folder or a network path. Without `login`, access comes from the account that runs Archivon |
+| `login` | The user of a network folder. The password is set on the screen and kept encrypted in `folder-secrets.json` |
 | `default` | Exactly one folder has `true` |
 | `cleanupDays` | How long your own cleanup tool keeps files. Only for display: the page says whether the disk is large enough |
 

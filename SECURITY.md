@@ -8,6 +8,7 @@ Nobody outside of the project has examined its security yet.
 - A logo is checked by its content. An SVG file with scripts or outside links is refused.
 - Anyone who may manage cameras or storage folders can make the server receive from a network address or test a folder. Give these permissions only to people you trust.
 - Camera passwords are encrypted in the data folder, but the key is in the same folder, because Archivon must start without anybody present. Who can read the whole data folder, or is an administrator of the computer, can get them. Give each camera a user that may only watch.
+- Passwords of network folders are encrypted in the same way, belong to one shared folder, and are in no command line. Give Archivon a user that may write only there.
 - A camera password is bound to the computer it was given for. Somebody who may change cameras can't send it elsewhere by changing the address.
 - An HTTPS camera needs a trusted certificate, unless this check is turned off for it. Windows itself checks it, with its own list. A certificate of an organisation is refused when nobody says whether it was revoked. For HLS only the first connection of each start is checked, not the pieces that follow.
 - RTSP, HTTP and RTMP without encryption send pictures, and some cameras also the password, readable over the network. Keep cameras in a network of their own.

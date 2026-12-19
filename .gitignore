@@ -6,6 +6,7 @@ dist/
 .env
 app.json
 server/public/
+server/native/bin/
 
 # Programs for the package, fetched by scripts/fetch-vendor.mjs
 /vendor/

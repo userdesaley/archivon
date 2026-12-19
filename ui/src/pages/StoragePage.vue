@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
 import { FolderPlus } from '@lucide/vue';
+import { cleanPath, shareOf } from '../../../server/src/shared/network-path.js';
 import { get, post } from '../lib/api.js';
 import { polled } from '../lib/polled.js';
 import { ago, bytes, ended, may, number, say, t, when } from '../lib/store.js';
@@ -26,22 +27,30 @@ const editing = ref(null);
 const checked = ref(null);
 const checking = ref(false);
 function open(f) {
-  form.value = f ? { id: f.id, name: f.name, root: f.root, default: f.default, cleanupDays: f.cleanupDays ?? '', readOnly: f.readOnly } : { name: '', root: '', default: !data.value.folders.length, cleanupDays: '' };
+  form.value = f ? { id: f.id, name: f.name, root: f.root, login: f.login ?? '', hasPassword: f.hasPassword === true, default: f.default, cleanupDays: f.cleanupDays ?? '', readOnly: f.readOnly } : { name: '', root: '', login: '', hasPassword: false, default: !data.value.folders.length, cleanupDays: '' };
+  password.value = ''; passwordTyped.value = false;
   version.value = data.value.version; issues.value = []; checked.value = null;
   editing.value.open();
 }
+const password = ref('');
+const passwordTyped = ref(false);
+const network = computed(() => shareOf(cleanPath(form.value.root ?? '')) !== null);
+/** Undefined means: keep the one that is stored. */
+const newPassword = () => (network.value && form.value.login && (passwordTyped.value || !form.value.hasPassword) ? password.value : undefined);
+const login = () => (network.value && form.value.login) || undefined;
 async function marking(job) { issues.value = []; try { return await job(); } catch (e) { issues.value = e.issues ?? []; throw e; } }
 async function save() {
-  await marking(() => post('api/locations/save', { folder: { ...form.value, readOnly: undefined, cleanupDays: form.value.cleanupDays || undefined }, version: version.value }));
+  await marking(() => post('api/locations/save', { folder: { ...form.value, hasPassword: undefined, login: login(), readOnly: undefined, cleanupDays: form.value.cleanupDays || undefined }, version: version.value, password: newPassword() }));
+  password.value = '';
   say('storage.saved');
   await refresh();
 }
 async function check() {
   checking.value = true; checked.value = null;
   try {
-    const r = await marking(() => post('api/locations/check', { id: form.value.id, root: form.value.root }));
+    const r = await marking(() => post('api/locations/check', { id: form.value.id, root: form.value.root, login: login(), password: newPassword() }));
     // After a change of the path, the marker of the old folder must be there too.
-    const text = form.value.readOnly && r.readable ? 'readable' : r.marker === 'foreign' ? 'foreign' : r.writable ? 'works' : r.exists ? 'noRights' : r.canBeMade ? 'willBeMade' : 'notThere';
+    const text = r.login ?? (form.value.readOnly && r.readable ? 'readable' : r.marker === 'foreign' ? 'foreign' : r.writable ? 'works' : r.exists ? 'noRights' : r.canBeMade ? 'willBeMade' : network.value && !login() ? 'needsLogin' : /^[a-z]:/i.test(form.value.root) && !network.value ? 'notThereLetter' : 'notThere');
     checked.value = { text, good: ['works', 'willBeMade', 'readable'].includes(text), ...r };
   } catch (e) { if (!ended(e)) checked.value = { error: t(`error.${e.code}`) }; }
   checking.value = false;
@@ -99,6 +108,10 @@ onMounted(load);
   <FormDialog ref="editing" :title="form.id ? `${t('action.change')}: ${form.name}` : t('storage.add')" :save="save">
     <FieldLine name="name" texts="folder" :issues="issues" :label="t('field.name')"><input v-model="form.name" required maxlength="80" dir="auto"></FieldLine>
     <FieldLine name="root" texts="folder" :issues="issues" :label="t('field.root')" :hint="t(form.id ? 'field.root.change' : 'field.root.hint')"><input v-model.trim="form.root" required maxlength="200" dir="ltr" spellcheck="false" autocapitalize="none"></FieldLine>
+    <template v-if="network">
+      <FieldLine name="login" texts="folder" :issues="issues" :label="t('field.login')" :hint="t('field.login.hint')"><input v-model.trim="form.login" maxlength="200" dir="ltr" autocomplete="off" spellcheck="false" autocapitalize="none"></FieldLine>
+      <FieldLine v-if="form.login" name="password" texts="folder" :issues="issues" :label="t('field.sharePassword')" :hint="form.hasPassword ? t('field.password.kept') : null"><input v-model="password" type="password" maxlength="200" dir="ltr" autocomplete="new-password" @input="passwordTyped = true"></FieldLine>
+    </template>
     <FieldLine name="cleanupDays" texts="folder" :issues="issues" :label="t('field.cleanupDays')" :hint="t('field.cleanupDays.hint')"><input v-model.number="form.cleanupDays" type="number" min="1" max="3650" dir="ltr"></FieldLine>
     <label v-if="!form.readOnly" class="check"><input v-model="form.default" type="checkbox" :disabled="!data?.folders.length || data.folders.find((f) => f.id === form.id)?.default">{{ t('field.default') }}</label>
     <div class="row"><button type="button" :disabled="checking || !form.root" @click="check">{{ t(checking ? 'check.running' : 'check.button') }}</button><button v-if="form.id" type="button" @click="askRemove">{{ t('storage.remove') }}</button></div>

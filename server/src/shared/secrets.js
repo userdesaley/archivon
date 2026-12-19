@@ -18,8 +18,9 @@ export class Secrets {
   damaged = false;
   #file; #keyFile; #seen = null; #map = new Map(); #raw = {}; #broken = false; #key = null; #turn = Promise.resolve();
 
-  constructor(dataDir) {
-    this.#file = path.join(dataDir, 'secrets.json');
+  /** `name`: passwords of storage folders are in a file of their own, with the same key. */
+  constructor(dataDir, name = 'secrets') {
+    this.#file = path.join(dataDir, `${name}.json`);
     this.#keyFile = path.join(dataDir, 'state', 'secrets.key');
   }
 

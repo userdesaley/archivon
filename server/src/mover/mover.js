@@ -1,7 +1,9 @@
 import { EventEmitter } from 'node:events';
 import { Database } from '../shared/database.js';
 import { ListFile } from '../shared/list-file.js';
+import { Secrets } from '../shared/secrets.js';
 import { AskError } from '../shared/worker.js';
+import { printOf, reasonOf, signIn } from './connect.js';
 import { Location } from './location.js';
 import { parseLocations } from './locations.js';
 import { installationId } from './place.js';
@@ -14,12 +16,13 @@ const TIMING = { listMs: 2_000, statusMs: 2_000, hangMs: 10 * 60_000 };
  * because a dead server can hold up every file operation of a program for a long time.
  */
 export class Mover extends EventEmitter {
-  #config; #log; #timing; #locationTiming; #db; #list; #installation;
+  #config; #log; #timing; #locationTiming; #db; #list; #installation; #secrets; #attempt;
   #locations = new Map(); #problems = new Set(); #timers = new Set(); #stopping = false;
   #work = Promise.resolve(); #trying = 0;
 
-  constructor({ config, log, timing = {}, locationTiming = {} }) {
+  constructor({ config, log, timing = {}, locationTiming = {}, attempt = signIn }) {
     super();
+    this.#attempt = attempt; this.#secrets = new Secrets(config.dataDir, 'folder-secrets');
     this.#config = config; this.#log = log;
     this.#timing = { ...TIMING, ...timing }; this.#locationTiming = locationTiming;
     this.#db = config.database.uri ? new Database(config.database.uri) : null;
@@ -31,9 +34,11 @@ export class Mover extends EventEmitter {
 
   async start() {
     this.#installation = await installationId(this.#config.dataDir);
+    await this.#loadSecrets();
     await this.#list.load();
     this.#reconcile();
     this.#every(this.#timing.listMs, async () => {
+      if (await this.#loadSecrets()) this.#reconcile();
       try { await this.#list.check(); } catch (e) { this.#log.error(e, 'the list of storage folders could not be read'); }
       this.#problem('no-location', !this.#list.items.some((l) => !l.readOnly));
     });
@@ -44,6 +49,15 @@ export class Mover extends EventEmitter {
       }
       this.emit('status', this.status());
     });
+  }
+
+  /** Returns true when a password changed. */
+  async #loadSecrets() {
+    try {
+      const changed = await this.#secrets.load();
+      if (changed && this.#secrets.damaged) this.#log.error('some passwords of network folders can not be read, they must be entered again');
+      return changed;
+    } catch (e) { this.#log.error(e, 'the passwords of network folders can not be read'); return false; }
   }
 
   entered() { for (const { location } of this.#locations.values()) location.kick(); }
@@ -58,10 +72,15 @@ export class Mover extends EventEmitter {
   status() { return { problems: [...this.#problems], locations: [...this.#locations.values()].map(({ location }) => location.status()) }; }
 
   /** Whether a folder could be used. A dead server takes long to answer, so only a few at a time. */
-  async tryFolder({ root, id, readOnly }) {
+  async tryFolder({ root, id, readOnly, login, secret }) {
     if (this.#trying >= 3) throw new AskError('busy');
     this.#trying += 1;
-    try { return await tryFolder(root, { id, installation: this.#installation, readOnly }); } finally { this.#trying -= 1; }
+    try {
+      if (login && secret) {
+        const reason = reasonOf(await this.#attempt({ share: secret.origin, user: login, password: secret.password, fresh: true }));
+        if (reason && reason !== 'login-other') return { exists: false, readable: false, writable: false, total: null, free: null, marker: null, login: reason };
+      }
+      return await tryFolder(root, { id, installation: this.#installation, readOnly }); } finally { this.#trying -= 1; }
   }
 
   #location(id) {
@@ -101,7 +120,7 @@ export class Mover extends EventEmitter {
   async #match() {
     const items = this.#db && !this.#stopping ? this.#list.items : [];
     const ids = items.map((l) => l.id);
-    const key = (l) => JSON.stringify([l, ids]);
+    const key = (l) => JSON.stringify([l, ids, printOf(this.#secrets.get(l.id))]);
     const wanted = new Map(items.map((l) => [l.id, key(l)]));
     const gone = [...this.#locations].filter(([id, x]) => x.key !== wanted.get(id));
     await Promise.all(gone.map(([, x]) => x.location.stop()));
@@ -109,7 +128,7 @@ export class Mover extends EventEmitter {
     if (this.#stopping) return;
     for (const l of items) {
       if (this.#locations.has(l.id)) continue;
-      const location = new Location({ location: l, others: ids.filter((id) => id !== l.id), installation: this.#installation, db: this.#db, log: this.#log, config: this.#config, timing: this.#locationTiming });
+      const location = new Location({ location: l, others: ids.filter((id) => id !== l.id), installation: this.#installation, db: this.#db, log: this.#log, config: this.#config, timing: this.#locationTiming, secret: this.#secrets.get(l.id), attempt: this.#attempt });
       location.on('moved', () => this.emit('moved'));
       location.on('database', (ok, e) => this.#database(ok, e));
       this.#locations.set(l.id, { key: key(l), location });

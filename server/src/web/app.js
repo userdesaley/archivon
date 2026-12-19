@@ -49,7 +49,7 @@ export function createApp({ basePath, accounts, db, config, getState, ask, log, 
   // It only looks at the state when somebody starts it. Without that the list stays as it is.
   const alerts = new Alerts({ config, db, log, getState, getHour: lastHour && (() => lastHour.get()) });
   const context = {
-    brand, secrets: new Secrets(config.dataDir), documents, lastHour, alerts, accounts, db, config, getState, ask, log, fileTiming,
+    brand, secrets: new Secrets(config.dataDir), folderSecrets: new Secrets(config.dataDir, 'folder-secrets'), documents, lastHour, alerts, accounts, db, config, getState, ask, log, fileTiming,
     ip: (req) => (req.socket.remoteAddress ?? '').replace(/^::ffff:/, ''),
     token: tokenOf,
     setCookie(res, token) {

@@ -283,6 +283,16 @@ describe('installer', { concurrency: 1 }, () => {
     assert.ok(existsSync(recordings));
   });
 
+  test('an update also works when Archivon was stopped', async (t) => {
+    const c = await create(t);
+    const { name, program } = c.answers;
+    await c.setup().install(c.answers);
+    await c.windows.stopService(name);
+    let ran = null;
+    await c.setup(other('1.0.9')).update(program, { backup: async () => { ran = await c.windows.serviceState(name); } });
+    assert.deepEqual([ran, c.running().version], ['running', '1.0.9']);
+  });
+
   test('an installation that was broken off can be removed, and the tools of the package work', async (t) => {
     const c = await create(t);
     const s = c.setup();

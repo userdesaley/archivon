@@ -4,8 +4,9 @@ import path from 'node:path';
 import { writeWhole } from '../shared/write-whole.js';
 
 export const MARKER = '.nvr-location';
+const stateFor = (e) => (['EPERM', 'EACCES'].includes(e.code) ? 'no-rights' : 'unreachable');
 
-/** Why a storage folder can't be used: 'unreachable', 'marker-missing' or 'marker-wrong'. */
+/** Why a storage folder can't be used: 'unreachable', 'no-rights', 'marker-missing', 'marker-wrong' or 'login-…'. */
 export class PlaceError extends Error {
   constructor(state, message) { super(message); this.state = state; }
 }
@@ -42,7 +43,7 @@ export class Place {
    */
   async verify(firstUse) {
     if (this.#readOnly) {
-      try { await readdir(this.#root); } catch (e) { throw new PlaceError('unreachable', `the folder can not be opened (${e.code})`); }
+      try { await readdir(this.#root); } catch (e) { throw new PlaceError(stateFor(e), `the folder can not be opened (${e.code})`); }
       return;
     }
     let text;
@@ -52,13 +53,13 @@ export class Place {
       text = await readFile(path.join(this.#root, MARKER), 'utf8');
     } catch (e) {
       const noMarker = e.code === 'ENOENT' && e.syscall === 'open';
-      if (!noMarker) throw new PlaceError('unreachable', `the folder can not be opened (${e.code})`);
+      if (!noMarker) throw new PlaceError(stateFor(e), `the folder can not be opened (${e.code})`);
       if (!firstUse) throw new PlaceError('marker-missing', `the file ${MARKER} is missing`);
       const mark = { note: 'Archivon keeps recordings here. Do not remove this file.', installation: this.#owner, location: this.#id };
       try {
         await writeWhole(path.join(this.#root, MARKER), `${JSON.stringify(mark, null, 2)}\n`);
       } catch (w) {
-        throw new PlaceError('unreachable', `the folder can not be written (${w.code})`);
+        throw new PlaceError(stateFor(w), `the folder can not be written (${w.code})`);
       }
       return;
     }

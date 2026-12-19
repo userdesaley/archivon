@@ -9,6 +9,7 @@ import { readName, timesOf } from '../shared/old-recording.js';
 import { pool } from '../shared/pool.js';
 import { findProgram } from '../shared/programs.js';
 import { AskError } from '../shared/worker.js';
+import { Connection } from './connect.js';
 import { Place, PlaceError } from './place.js';
 import { removeWorkCopy } from './remove-work-copy.js';
 
@@ -44,12 +45,14 @@ export class Location extends EventEmitter {
   #nextUsage = 0; #nextTotal = 0; #nextCheck; #tooMany = null; #unknown = 0; #last = null; #confirmed = null; #comparing = false;
   #toCheck = null; #badTries = new Map();
   #later = new Map();           // entry -> {tries, at}, files that could not be moved
+  #connection;
   #stopping = false; #deadline = Infinity; #wake = null; #kicked = false; #loop = null;
   /** When the current operation began. The program uses it to notice one that hangs. */
   busySince = null;
 
-  constructor({ location, others, installation, db, log, config, timing = {} }) {
+  constructor({ location, others, installation, db, log, config, timing = {}, secret = null, attempt }) {
     super();
+    this.#connection = new Connection({ root: location.root, login: location.login, secret, attempt });
     this.#l = location; this.#others = others; this.#db = db; this.#log = log; this.#config = config;
     this.#timing = { ...LOCATION_TIMING, ...timing };
     this.#nextCheck = Date.now() + this.#timing.firstCheckMs;
@@ -162,6 +165,7 @@ export class Location extends EventEmitter {
 
   async #verify() {
     const known = await this.#db.locations.findOne({ _id: this.#l.id });
+    if (this.#state !== 'ok') await this.#busy(this.#connection.open());
     await this.#busy(this.#place.verify(!known));
     if (!known || known.name !== this.#l.name) await this.#db.locations.updateOne({ _id: this.#l.id }, { $set: { name: this.#l.name }, $setOnInsert: { since: new Date() } }, { upsert: true });
     this.#space = await this.#busy(this.#place.space());

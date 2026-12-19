@@ -335,6 +335,13 @@ export class Setup {
 
     this.#say(`Copying version ${to} …`);
     await this.#copyProgram(program, to);
+    if (await this.#windows.serviceState(name) !== 'running') {
+      // The backup needs the database, which runs only together with Archivon.
+      this.#say('Starting Archivon …');
+      await this.#windows.stopService(name);
+      await this.#start(installed);
+      try { await this.#waitUntilSteady(installed, from, 0); } catch (e) { throw new SetupError(`Archivon ${from} was stopped and could not be started for the backup, so nothing was changed: ${e.message}${await this.#lastErrors(installed.data, 0)}`); }
+    }
     this.#say('Making a backup …');
     await backup(installed);
     const change = path.join(program, 'change.json');
@@ -412,7 +419,7 @@ export class Setup {
 const PROGRAM = ['versions', 'mongodb', 'service', 'for other computers', 'change.json', 'installed.json'];
 
 /** What Archivon itself makes in its data folder. The working folder and backups are not here, so they are never removed. */
-const DATA = new Set(['app.json', 'settings.json', 'sources.json', 'locations.json', 'alerts.json', 'secrets.json', 'branding', 'certificate', 'database', 'logs', 'state', 'reports']);
+const DATA = new Set(['app.json', 'settings.json', 'sources.json', 'locations.json', 'alerts.json', 'secrets.json', 'folder-secrets.json', 'branding', 'certificate', 'database', 'logs', 'state', 'reports']);
 
 export function isInside(a, b) { const r = path.relative(path.resolve(b), path.resolve(a)); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); }
 

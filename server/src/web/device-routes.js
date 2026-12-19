@@ -3,6 +3,7 @@ import os from 'node:os';
 import { parseSources } from '../recorder/sources.js';
 import { isUrlType, originOf, takeApart } from '../shared/camera-address.js';
 import { ListError } from '../shared/list-file.js';
+import { cleanPath, shareOf } from '../shared/network-path.js';
 import { maySee } from '../shared/permissions.js';
 import { suggestSlug } from '../shared/slug.js';
 import { camerasFrom } from './csv.js';
@@ -16,7 +17,7 @@ const networkCards = () => Object.entries(os.networkInterfaces()).flatMap(([name
 
 /** The addresses for cameras and storage folders. */
 export function deviceRoutes(c, { change, read, versions }) {
-  const { accounts, documents, db, ask, secrets } = c;
+  const { accounts, documents, db, ask, secrets, folderSecrets } = c;
   const notFound = () => new SaveError(404, 'not-found');
   const groupsOf = (cameras) => [...new Set(cameras.flatMap((x) => x.groups))].sort();
 
@@ -173,23 +174,46 @@ export function deviceRoutes(c, { change, read, versions }) {
     ...versions('/api/sources', 'cameras', 'sources.view', 'sources.manage'),
   ];
 
+  /**
+   * The login of a network folder, as for cameras: the password is kept apart, and belongs to one shared folder. After a
+   * change of the path to another one it must be typed again, so that nobody can send it to a computer of their own.
+   * Returns {entry, secret}. secret: null for none, undefined when it stays as it is.
+   */
+  function loginOf(folder, before, password) {
+    const { hasPassword: _, status: __, password: ___, ...entry } = folder;
+    void _; void __; void ___;
+    if (typeof entry.root === 'string') entry.root = cleanPath(entry.root);
+    entry.login = typeof entry.login === 'string' && entry.login.trim() ? entry.login.trim() : undefined;
+    const origin = shareOf(entry.root);
+    if (!entry.login || !origin) return { entry, secret: null };
+    const old = before ? folderSecrets.get(before.id) : null;
+    if (typeof password !== 'string') {
+      if (old?.origin === origin) return { entry, secret: undefined };
+      throw new SaveError(400, 'mistakes', [{ field: 'password', code: old ? 'again' : 'missing' }]);
+    }
+    if (password.length > 200 || /[\u0000-\u001f]/.test(password)) throw new SaveError(400, 'mistakes', [{ field: 'password', code: 'invalid' }]);
+    return { entry, secret: { origin, password } };
+  }
   const folderNow = async (id) => { const x = (await documents.read('locations')).value.find((l) => l.id === id); if (!x) throw notFound(); return x; };
   const storage = [
     read('/api/locations', 'storage.view', async ({ user }) => {
       const { value, version, broken } = await documents.read('locations');
       const { storage: s } = statusFor(user, c.getState());
       const states = new Map(s.locations.map((l) => [l.id, l]));
-      return { version, broken, folders: value.map((l) => ({ ...l, status: states.get(l.id) ?? null })), waiting: s.waiting, quarantine: s.quarantine, problems: s.problems };
+      await folderSecrets.load();
+      return { version, broken, folders: value.map((l) => ({ ...l, ...(l.login ? { hasPassword: folderSecrets.get(l.id)?.origin === shareOf(l.root) } : {}), status: states.get(l.id) ?? null })), waiting: s.waiting, quarantine: s.quarantine, problems: s.problems };
     }),
     read('/api/locations/contents', 'storage.manage', async ({ query }) => {
       const { id } = await folderNow(query.id);
       const [files, { value }] = await Promise.all([db.recordings.countDocuments({ locationId: id, state: 'stored' }), documents.read('cameras')]);
       return { files, cameras: value.filter((x) => x.location === id).length };
     }),
-    change('/api/locations/save', 'storage.manage', async ({ folder, version }, who) => {
+    change('/api/locations/save', 'storage.manage', async ({ folder, version, password }, who) => {
       if (typeof folder !== 'object' || folder === null) throw new SaveError(400, 'mistakes', []);
       const id = folder.id ?? randomUUID();
       let index;
+      let secret;
+      await folderSecrets.load();
       const saved = await naming(() => index, () => documents.save('locations', version, (list) => {
         const before = folder.id ? list.find((l) => l.id === id) : null;
         if (folder.id && !before) throw notFound();
@@ -198,32 +222,38 @@ export function deviceRoutes(c, { change, read, versions }) {
         const standard = !readOnly && (folder.default === true || !list.some((l) => !l.readOnly) || before?.default === true);
         if (standard) for (const l of list) l.default = false;
         index = before ? list.indexOf(before) : list.length;
-        list[index] = { ...folder, id, default: standard, readOnly: readOnly || undefined };
+        const apart = loginOf(folder, before, password);
+        ({ secret } = apart);
+        list[index] = { ...apart.entry, id, default: standard, readOnly: readOnly || undefined };
         return list;
-      }, who));
+      }, who, () => (secret ? [id] : [])));
+      await folderSecrets.change(secret === undefined ? {} : { [id]: secret }, saved.value.map((l) => l.id));
       await accounts.audit({ ...who, action: 'locations-changed', detail: { folder: String(folder.name) } });
       return { id, version: saved.version };
     }),
     change('/api/locations/remove', 'storage.manage', async ({ id, version }, who) => {
       let gone;
-      await documents.save('locations', version, (list) => {
+      const saved = await documents.save('locations', version, (list) => {
         gone = list.find((l) => l.id === id);
         if (!gone) throw notFound();
         if (gone.default && list.filter((l) => !l.readOnly).length > 1) throw new SaveError(400, 'default-stays');
         return list.filter((l) => l !== gone);
       }, who);
+      await folderSecrets.change({}, saved.value.map((l) => l.id));
       await accounts.audit({ ...who, action: 'locations-changed', detail: { folder: gone.name, removed: true } });
     }),
-    change('/api/locations/check', 'storage.manage', async ({ root, id }) => {
+    change('/api/locations/check', 'storage.manage', async ({ root: typed, id, login, password }) => {
       // The same rules as when saving, so that nobody can look around in folders of the computer that could never be used.
       const { value } = await documents.read('locations');
+      await folderSecrets.load();
+      const { entry: { root, login: user }, secret } = loginOf({ root: typed, login }, value.find((l) => l.id === id), password);
       const others = value.filter((l) => l.id !== id).map((l) => ({ ...l, default: false }));
       let folder;
-      try { folder = documents.check('locations', [...others, { id: id ?? randomUUID(), name: 'x', root, default: true }]).at(-1); } catch (e) {
+      try { folder = documents.check('locations', [...others, { id: id ?? randomUUID(), name: 'x', root, login: user, default: true }]).at(-1); } catch (e) {
         if (e instanceof SaveError && e.issues) e.issues = e.issues.filter((i) => i.index === others.length).map(({ field, code }) => ({ field, code }));
         throw e;
       }
-      return ask('mover', 'check-folder', { root: folder.root, id: folder.id, readOnly: value.some((l) => l.id === id && l.readOnly) }, 30_000);
+      return ask('mover', 'check-folder', { root: folder.root, id: folder.id, readOnly: value.some((l) => l.id === id && l.readOnly), login: user, secret: secret === undefined ? folderSecrets.get(id) : secret }, 70_000);
     }),
     change('/api/locations/compare', 'storage.manage', async ({ id }) => { await folderNow(id); return ask('mover', 'compare', { id }); }),
     change('/api/locations/confirm-missing', 'storage.manage', async ({ id, token }, who) => {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1
+
+- Network folders with a user name and password, typed on the Storage screen. Before, the service could not write to most network drives.
+- The Storage screen says what is wrong: a wrong password, no rights, a server that can't be reached, or a drive letter that a service can't see.
+- An update also works when Archivon was stopped.
+- A path that was pasted with invisible signs is cleaned.
+
 ## 1.0.0
 
 - Project structure, licence, and a check that keeps private data out of commits.
