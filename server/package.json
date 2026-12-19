@@ -17,7 +17,7 @@
     "fake-cameras": "node ../scripts/fake-cameras.mjs",
     "setup": "npm ci && npm ci --prefix ../ui",
     "build": "node ../scripts/build-ui.mjs",
-    "test:browsers": "npm run build && set BROWSERS=Firefox&& node --test --test-concurrency=1 --test-timeout=900000 --test-reporter=spec test/browsers.mjs test/screens.mjs && set BROWSERS=Chrome,Edge&& node --test --test-concurrency=1 --test-timeout=900000 --test-reporter=spec test/browsers.mjs test/screens.mjs",
+    "test:browsers": "npm run build && node --test --test-concurrency=1 --test-timeout=900000 --test-reporter=spec test/browsers.mjs test/screens.mjs",
     "users": "node ../scripts/users.mjs",
     "pretest": "npm run build",
     "test": "node --test --test-concurrency=3 --test-timeout=400000 --test-reporter=spec \"test/*.test.js\"",

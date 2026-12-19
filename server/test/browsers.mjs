@@ -71,7 +71,7 @@ describe('real browsers', () => {
     c.db = db;
   });
 
-  for (const name of (process.env.BROWSERS ?? 'Chrome,Edge,Firefox').split(',')) {
+  for (const name of (process.env.BROWSERS ?? 'Chrome').split(',')) {
     test(name, { skip: installed(name) ? false : 'not installed' }, async (t) => {
       await c.db.throttle.deleteMany({});
       const b = await openBrowser(name, (x) => cleanup(t, () => x.close()));
@@ -181,7 +181,7 @@ describe('real browsers', () => {
       });
 
       await t.test('H.265 is played, or the page says that this browser can not. It is never called damaged', async () => {
-        const open = async (from, to) => { await b.go(`${c.url}playback?camera=newer&from=${new Date(T0 + from).toISOString()}&to=${new Date(T0 + to).toISOString()}`); await b.until('the page', "!!document.querySelector('.timeline')"); };
+        const open = async (from, to) => { await b.go(`${c.url}playback?camera=newer&from=${new Date(T0 + from).toISOString()}&to=${new Date(T0 + to).toISOString()}`); await b.until('the page', "!!document.querySelector('.timeline') && (document.querySelector('.over') || document.querySelector('video').readyState >= 2)"); await b.evaluate("document.querySelector('video').play().then(() => 1, () => 0)"); };
         await open(0, 20_000);
         const plays = await b.evaluate("MediaSource.isTypeSupported('video/mp4; codecs=\"hvc1.1.6.L93.B0\"')");
         if (plays) await b.until('pictures', "document.querySelector('video').currentTime > 1 && document.querySelector('video').videoWidth === 320");

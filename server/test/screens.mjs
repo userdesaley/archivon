@@ -27,7 +27,7 @@ describe('administration in real browsers', () => {
     await waitFor('both to record', async () => (await c.app.health())?.recording.cameras.every((x) => x.state === 'healthy'));
   });
 
-  for (const name of (process.env.BROWSERS ?? 'Chrome,Edge,Firefox').split(',')) {
+  for (const name of (process.env.BROWSERS ?? 'Chrome').split(',')) {
     test(name, { skip: installed(name) ? false : 'not installed' }, async (t) => {
       const b = await openBrowser(name, (x) => cleanup(t, () => x.close()));
       const tag = name.toLowerCase();

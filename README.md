@@ -2,11 +2,11 @@
 
 Archivon records many camera streams around the clock and plays them back in the browser. It runs on Windows as one service. The interface is in Hebrew and English.
 
-> **Early development.** Archivon records UDP cameras, stores the recordings, plays them back after signing in, and is managed in the browser. Other protocols, alerts, HTTPS and the Windows service are still missing.
+> **Early development.** Archivon records cameras, stores the recordings, plays them back after signing in, and is managed in the browser. It was tested with made-up cameras only. Alerts, HTTPS and the Windows service are still missing.
 
 ## What it will and will not do
 
-- Record RTSP, UDP, HTTP, HLS and RTMP sources in segments of about one minute. Today: UDP.
+- Record RTSP, UDP, HTTP, HLS and RTMP sources in segments of about one minute. The video must be H.264 or H.265 and is not converted.
 - Find and play recordings on a timeline.
 - Show the health of every source and how much disk space is left.
 - It has no live view, and it never deletes recordings.
@@ -67,7 +67,9 @@ name,address,port,folder,groups,network card,audio,enabled
 North gate,233.252.0.10,5000,gate-north,"north;gates",192.0.2.20,no,yes
 ```
 
-Name, address and port are needed. A preview shows the mistakes in each line, and only good lines are added.
+For the other types the address is complete, such as `rtsp://192.0.2.10:554/stream1`, and needs no port. There are also columns for `user`, `password` and `transport`. Delete a file with passwords after the import.
+
+Name and address are needed, and for UDP cameras the port. A preview shows the mistakes in each line, and only good lines are added.
 
 ## Users
 
@@ -108,15 +110,27 @@ The screen keeps the cameras in `sources.json` in the data folder. You may also 
 | `id` | Any UUID. It never changes |
 | `slug` | The folder name: small letters, digits and hyphens. It never changes |
 | `name` | The name on the screen. Change it whenever you like |
-| `protocol` | `udp-multicast` or `udp-unicast` |
-| `address` | Multicast: the address of the group. Unicast: this computer's own address, to which the camera sends |
-| `port` | The port of the stream |
+| `protocol` | `udp-multicast`, `udp-unicast`, `rtsp`, `http`, `hls` or `rtmp` |
+| `url` | RTSP, HTTP, HLS and RTMP: the complete address, without name and password |
+| `user` | The name at the camera. The password is set on the screen |
+| `transport` | RTSP only: `tcp` or `udp`. Default: `tcp` |
+| `anyCertificate` | HTTP and HLS: `true` accepts an HTTPS certificate that nobody vouches for. Default: `false` |
+| `address` | UDP only. Multicast: the address of the group. Unicast: this computer's own address, to which the camera sends |
+| `port` | UDP only: the port of the stream |
 | `networkCard` | Multicast only: the address of the network card that receives the stream. Without it Windows chooses |
 | `audio` | `true` records sound too. Default: `false` |
 | `enabled` | `false` stops recording this camera. Default: `true` |
 | `groups` | A list such as `["north"]`. Roles can be limited to groups |
 | `location` | The `id` of a storage folder. Without it the default folder is used |
 | `preset` | `lan` tries again after 5 seconds without data, `wan` after 15. Default: `lan` |
+
+### Good to know about the types
+
+- **Passwords** are kept encrypted in `secrets.json`, with the key in `state/secrets.key`. Back up both or none: without the key the passwords must be typed again. A password belongs to one camera address and is never sent to another computer.
+- **A wrong password** is tried only every five minutes, because many cameras lock themselves.
+- **HLS** arrives in pieces, so recorded times are later than reality, usually by about the length of one piece.
+- **RTMP:** Archivon fetches from an address. Devices can't send to it by themselves.
+- **H.265** is recorded. Chrome and Edge usually play it, Firefox does not.
 
 Changes apply while Archivon runs, and only to the cameras that changed. If the file has a mistake, the last good list stays in use and the recorder's log says what is wrong.
 
@@ -171,7 +185,8 @@ A file is called, for example, `gate-north\2026-12-18\gate-north_20261218T213000
 |---|---|
 | `npm test` | Runs all tests, in about three minutes. They start small databases of their own. Use PowerShell or Command Prompt: some terminals block Ctrl+C, and one check is then skipped |
 | `node test/soak.mjs 30 10` | Records 30 made-up cameras for 10 minutes, checks that nothing is missing in the storage folder, and measures the load |
-| `npm run test:browsers` | Signs in, searches, plays and uses every screen in hidden Chrome, Edge and Firefox windows, in about ten minutes |
+| `npm run test:browsers` | Signs in, searches, plays and uses every screen in a hidden Chrome window, in about four minutes. `BROWSERS=Edge,Firefox` chooses others |
+| `node test/soak.mjs 30 5 0 mixed` | The same with cameras of all types, while others have a wrong password or come and go |
 | `node test/soak.mjs 30 5 25 changes` | The same with 25 viewers, while other cameras are added, changed and removed |
 | `npm run lint` | Looks for mistakes in the code |
 | `npm run check-clean` | Looks for passwords, real addresses and other things that must not be published |

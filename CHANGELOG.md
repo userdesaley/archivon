@@ -15,8 +15,11 @@
 - A camera or storage folder can be tried before it is saved, and many cameras can be imported from a CSV file.
 - The product's own name and logo.
 - An overview, details for each camera, and diagnostics with logs, a restart for each part, and a report without private data.
+- RTSP, HTTP, HLS and RTMP cameras, with a name and password. Passwords are kept encrypted and are never shown, logged or written into a command line.
+- The camera's answer is named: wrong password, too many connections, unknown stream, certificate, or a kind of video that can't be recorded.
 - Playback in the browser: search, a timeline that shows gaps, damaged and deleted files, speeds from 0.5× to 16×, and keyboard shortcuts.
 - Fixed: when Archivon started before MongoDB, files were not entered until the next start.
 - Fixed: on a very busy computer a part could be ended as frozen while it was still starting.
 - Fixed: saving a small file could fail while another program was reading it.
+- Fixed: good H.265 files were called damaged in a browser that can't play them.
 - A template for a Windows service. It is not used or tested yet.

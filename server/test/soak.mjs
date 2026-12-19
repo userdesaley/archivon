@@ -1,5 +1,6 @@
 // A long run with many made-up cameras: node test/soak.mjs [cameras] [minutes] [viewers] [changes]
 // With "changes", other cameras are added, changed and removed all the time, as on the screen.
+// With "mixed" instead, the cameras are of all types, while others have a wrong password or come and go.
 // Checks that no minute is missing in the storage folder, and measures what Archivon costs. Not part of "npm test".
 import { execFile, spawn } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -8,11 +9,15 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { MongoClient } from 'mongodb';
 import { camera, freePort, freeUdpPort, pictures, press, recordings, runArchivon, settings, signIn, startDatabase, waitFor, watchStatus, ADMIN } from './helpers.js';
+import { rtmpCamera, rtspCamera, webCamera } from './made-up-cameras.js';
+import { originOf } from '../src/shared/camera-address.js';
+import { Secrets } from '../src/shared/secrets.js';
 
 const count = Number(process.argv[2] ?? 30);
 const minutes = Number(process.argv[3] ?? 10);
 const viewers = Number(process.argv[4] ?? 0);
 const changing = process.argv[5] === 'changes';
+const mixed = process.argv[5] === 'mixed';
 const run = promisify(execFile);
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const after = [];
@@ -24,13 +29,35 @@ await run('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=6
   '-b:v', '1M', '-minrate', '1M', '-maxrate', '1M', '-bufsize', '1M', '-x264-params', 'keyint=50:min-keyint=50:scenecut=0:nal-hrd=cbr', video], { windowsHide: true });
 
 const sources = [];
-for (let i = 0; i < count; i += 1) {
+const passwords = {};
+const guests = [];                                                // the ones that are not expected to work all the time
+const coming = [];
+if (mixed) {
+  const id = (n) => `00000000-0000-4000-a000-${String(n).padStart(12, '0')}`;
+  const login = { user: 'cam', password: 'made-up/only' }; // clean-ok: made-up
+  const add = (list, n, protocol, url, more = {}) => { list.push({ id: id(n), slug: `soak-${n}`, name: `${protocol} ${n}`, protocol, url, ...more }); if (more.user) passwords[id(n)] = login.password; };
+  for (let i = 0; i < count; i += 1) {
+    const kind = ['rtsp', 'http', 'hls', 'rtmp', 'udp'][i % 5];
+    if (kind === 'udp') sources.push(camera(await freeUdpPort(), { slug: `soak-${i}`, name: `udp ${i}` }));
+    else if (kind === 'rtsp') add(sources, i, kind, (await rtspCamera(t, video, login)).url, { user: login.user, transport: i % 2 ? 'udp' : 'tcp' });
+    else if (kind === 'rtmp') add(sources, i, kind, (await rtmpCamera(t, video)).url);
+    else { const c = await webCamera(t, video, { ...login, hls: kind === 'hls' }); add(sources, i, kind, kind === 'hls' ? c.playlistUrl : c.url, { user: login.user }); }
+  }
+  for (let i = 0; i < 6; i += 1) {
+    const c = i % 2 ? await webCamera(t, video, login) : await rtspCamera(t, video, login);
+    add(guests, 900 + i, i % 2 ? 'http' : 'rtsp', c.url, { user: login.user });
+    if (i < 3) passwords[id(900 + i)] = 'wrong'; else coming.push(c);
+  }
+}
+if (!mixed) for (let i = 0; i < count; i += 1) {
   const n = String(i + 1).padStart(2, '0');
   sources.push(camera(await freeUdpPort(), { slug: `soak-${n}`, name: `מצלמה ${n}`, ...(i % 2 ? {} : { protocol: 'udp-multicast', address: `233.252.0.${100 + i}`, networkCard: '127.0.0.1' }) }));
 }
-const senders = sources.map((s) => spawn('ffmpeg', ['-loglevel', 'error', '-re', '-stream_loop', '-1', '-i', video, '-c', 'copy', '-f', 'mpegts',
+const senders = sources.filter((s) => s.address).map((s) => spawn('ffmpeg', ['-loglevel', 'error', '-re', '-stream_loop', '-1', '-i', video, '-c', 'copy', '-f', 'mpegts',
   `udp://${s.address}:${s.port}?pkt_size=1316${s.protocol === 'udp-multicast' ? '&localaddr=127.0.0.1&ttl=0' : ''}`], { windowsHide: true, stdio: 'ignore' }));
-writeFileSync(path.join(dir, 'sources.json'), JSON.stringify(sources));
+writeFileSync(path.join(dir, 'sources.json'), JSON.stringify([...sources, ...guests]));
+const secrets = new Secrets(dir);
+await secrets.change(Object.fromEntries(Object.entries(passwords).map(([id, password]) => [id, { origin: originOf([...sources, ...guests].find((s) => s.id === id).url), password }])));
 const root = path.join(dir, 'recordings');
 writeFileSync(path.join(dir, 'locations.json'), JSON.stringify([{ id: '00000000-0000-4000-8000-00000000000a', name: 'Soak', root, default: true }]));
 const db = await startDatabase(t);
@@ -42,7 +69,7 @@ const health = await watchStatus(`http://127.0.0.1:${port}/`, db.uri('soak'));
 
 const begun = Date.now();
 await waitFor('all cameras to record', async () => {
-  const list = (await health())?.recording.cameras ?? [];
+  const list = ((await health())?.recording.cameras ?? []).filter((c) => sources.some((s) => s.id === c.id));
   return list.length === count && list.every((c) => c.state === 'healthy');
 }, 180_000);
 console.log(`all ${count} cameras record after ${((Date.now() - begun) / 1000).toFixed(0)} s`);
@@ -106,7 +133,7 @@ async function usage(pids) {
   return stdout.trim().split(/\r?\n/).map((l) => l.replace(',', '.').split(' ').map(Number)).reduce((a, [, c, w, p]) => ({ cpu: a.cpu + c, workingMB: a.workingMB + w / 1e6, privateMB: a.privateMB + p / 1e6 }), { cpu: 0, workingMB: 0, privateMB: 0 });
 }
 const h = await health();
-const ffmpegs = h.recording.cameras.map((c) => c.pid);
+const ffmpegs = h.recording.cameras.filter((c) => sources.some((s) => s.id === c.id)).map((c) => c.pid);
 const nodes = [app.child.pid, ...h.parts.map((p) => p.pid)];
 const at = Date.now();
 const first = await Promise.all([usage(ffmpegs), usage(nodes)]);
@@ -136,7 +163,17 @@ async function change() {
     await wait(1000);
   }
 }
-const changer = changing ? change().catch((e) => changes.errors.push(e.message)) : null;
+/** Cameras that are switched off and on again all the time. */
+async function comeAndGo() {
+  while (!changes.stop) {
+    for (const c of coming) await c.away();
+    await wait(15_000);
+    for (const c of coming) await c.back();
+    await wait(20_000);
+    changes.done += coming.length;
+  }
+}
+const changer = mixed ? comeAndGo().catch((e) => changes.errors.push(e.message)) : changing ? change().catch((e) => changes.errors.push(e.message)) : null;
 const own = new Set(sources.map((s) => s.id));
 while (Date.now() - at < minutes * 60_000) {
   await wait(5000);
@@ -156,6 +193,7 @@ const seconds = (Date.now() - at) / 1000;
 watching.stop = true;
 changes.stop = true;
 await changer;
+if (mixed) console.log(`${changes.done} times a camera went away and came back; the others say: ${(await health())?.recording.cameras.filter((c) => !own.has(c.id)).map((c) => c.cause ?? c.state).join(', ')}`);
 if (changing) console.log(`${changes.done} changes to other cameras, errors: ${changes.errors.join(', ') || 'none'}`);
 await Promise.all(people);
 if (viewers) console.log(`${viewers} viewers loaded ${watching.files} files, ${((watching.bytes * 8) / 1e6 / seconds).toFixed(0)} Mbps; the slowest file took ${watching.slowest} ms, ${watching.late} came too late, errors: ${watching.errors.join(', ') || 'none'}`);
@@ -172,7 +210,7 @@ for (const s of senders) s.kill();
 const client = new MongoClient(db.uri('soak'));
 const entries = await client.db().collection('recordings').find({ sourceId: { $ne: 'old' } }).toArray();
 await client.close();
-const told = entries.map((e) => ({ slug: e.slug, startMs: e.startUtc.getTime(), endMs: e.endUtc.getTime(), file: path.join(root, e.relPath ?? 'not moved') }));
+const told = entries.filter((e) => own.has(e.sourceId)).map((e) => ({ slug: e.slug, startMs: e.startUtc.getTime(), endMs: e.endUtc.getTime(), file: path.join(root, e.relPath ?? 'not moved') }));
 console.log(`entries: ${entries.length}, stored: ${entries.filter((e) => e.state === 'stored' && !e.work).length}, left in the working folder: ${recordings(path.join(dir, 'work')).length}`);
 let files = 0; let worstGap = 0; let worstLength = 0; let shortest = Infinity; let worstMissing = 0;
 for (const s of sources) {
