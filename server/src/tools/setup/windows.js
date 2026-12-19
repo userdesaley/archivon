@@ -70,6 +70,11 @@ export class Windows {
   }
 
   async deleteService(name) { await this.#run(exe('sc.exe'), ['delete', name]); }
+  /** Windows makes a profile folder for the account of a service. It is found by the number of the account, never by a name. */
+  async deleteProfile(name) {
+    await this.#powershell('Get-CimInstance Win32_UserProfile -Filter "SID=\'$env:A_SID\'" | Remove-CimInstance', { A_SID: serviceSid(name) });
+  }
+
   async startService(name) { await this.#run(exe('sc.exe'), ['start', name]); }
 
   async stopService(name, limitMs = 150_000) {

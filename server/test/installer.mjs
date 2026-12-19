@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, createWriteStream, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { buildRelease } from '../../scripts/build-release.mjs';
@@ -11,49 +11,11 @@ import { Database } from '../src/shared/database.js';
 import { ownUri } from '../src/shared/own-database.js';
 import { Setup, serviceXml } from '../src/tools/setup/setup-work.js';
 import { serviceSid, Windows } from '../src/tools/setup/windows.js';
-import { ADMIN, cleanup, freePort, isAlive, press, signIn, tempDir, waitFor } from './helpers.js';
+import { TestWindows } from './pretend-windows.js';
+import { ADMIN, cleanup, freePort, isAlive, signIn, tempDir, waitFor } from './helpers.js';
 
 const sha = (f) => createHash('sha256').update(readFileSync(f)).digest('hex');
 const FFMPEG = process.env.ARCHIVON_TEST_FFMPEG ?? 'C:\\ffmpeg\\bin';
-
-/** The real program in real processes, but no service of Windows, no rights and no firewall. */
-class TestWindows extends Windows {
-  services = new Map(); done = []; fail = null; admin = true; facts = { build: 20348, x64: true, net: 528040 }; free = 1e12;
-
-  #do(what, ...more) { this.done.push([what, ...more]); if (this.fail === what) throw new Error(`made to fail: ${what}`); }
-  async isAdministrator() { return this.admin; }
-  async system() { return this.facts; }
-  async freeBytes() { return this.free; }
-  async serviceState(name) { const s = this.services.get(name); return s ? (s.child ? 'running' : 'stopped') : null; }
-  async createService(name, wrapper) { this.services.set(name, { wrapper, child: null }); this.#do('create', name); }
-  async deleteService(name) { this.#do('delete', name); this.services.delete(name); }
-  async protect(folder, name) { this.#do('protect', folder, name); }
-  async allow(folder, name) { this.#do('allow', folder, name); }
-  async openFirewall(name, port, from) { this.#do('open', name, port, from); }
-  async closeFirewall(name) { this.#do('close', name); }
-
-  /** As WinSW does it: what the XML file says, in a console of its own. */
-  async startService(name) {
-    this.#do('start', name);
-    const s = this.services.get(name);
-    const xml = readFileSync(s.wrapper.replace(/exe$/, 'xml'), 'utf8');
-    const value = (tag) => xml.match(new RegExp(`<${tag}>([^<]*)</${tag}>`))[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&');
-    assert.ok(existsSync(s.wrapper) && value('stopparentprocessfirst') === 'true');
-    s.child = spawn(value('executable'), [value('arguments')], { argv0: `"${value('executable')}"`, cwd: value('workingdirectory'), windowsVerbatimArguments: true, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
-    // A pipe, not the file itself: with an open file Node.js would share the console of the tests, and stopping would stop them too.
-    s.child.stderr.pipe(createWriteStream(path.join(value('logpath'), `${name}.err.log`)));
-    s.ended = new Promise((resolve) => { s.child.once('exit', resolve); });
-    s.ended.then(() => { s.child = null; });
-  }
-
-  async stopService(name) {
-    this.done.push(['stop', name]);
-    const s = this.services.get(name);
-    if (!s?.child) return;
-    await press('break', s.child.pid).catch(() => {});             // a broken version may end by itself at this moment
-    await s.ended;
-  }
-}
 
 let built; let shelf;
 before(async () => {

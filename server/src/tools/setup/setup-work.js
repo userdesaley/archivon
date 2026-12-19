@@ -161,6 +161,7 @@ export class Setup {
     const version = await this.checkPackage();
     const { problems } = await this.look(a);
     if (problems.length) throw new SetupError(problems.join('\n'));
+    const begin = Date.now();
     const undo = [];
     const step = async (text, job, back) => { this.#say(text); if (back) undo.push(back); return job(); };
     const w = this.#windows;
@@ -191,7 +192,7 @@ export class Setup {
       await step('Making the Windows service …', async () => {
         await copyFile(path.join(a.program, 'versions', version, 'service', 'winsw.exe'), wrapper);
         await w.createService(a.name, wrapper);
-      }, async () => { if (await w.serviceState(a.name) !== null) { await w.stopService(a.name); await w.deleteService(a.name); } });
+      }, async () => { if (await w.serviceState(a.name) !== null) { await w.stopService(a.name); await w.deleteService(a.name); await w.deleteProfile(a.name); } });
       await step('Setting the rights …', async () => {
         await w.protect(a.data, a.name);
         // A folder that somebody uses already keeps its rights, and the service is added.
@@ -205,7 +206,7 @@ export class Setup {
       return result;
     } catch (e) {
       this.#say('It failed. What was done is taken back …');
-      const why = await this.#lastErrors(a.data);
+      const why = await this.#lastErrors(a.data, begin);
       const left = [];
       for (const back of undo.reverse()) { try { await back(); } catch (x) { left.push(x.message); } }
       throw Object.assign(new SetupError(`Archivon was not installed: ${e.message}${why}${left.length ? `\nThis could not be taken back: ${left.join('; ')}` : '\nEverything is as it was before.'}`), { cause: e });
@@ -232,7 +233,7 @@ export class Setup {
   }
 
   /** What Archivon wrote last about errors, and a copy of its logs, because taking back may delete them. Never throws. */
-  async #lastErrors(data) {
+  async #lastErrors(data, since) {
     try {
       const logs = path.join(data, 'logs');
       const errors = [];
@@ -249,7 +250,7 @@ export class Setup {
       if (!(await readdir(logs)).length) return '';
       const copy = path.join(this.#logCopies, `archivon-logs-${new Date().toISOString().slice(0, 19).replace(/[-:]/g, '')}`);
       await cp(logs, copy, { recursive: true });
-      const last = [...new Set(errors.sort((x, y) => x.at - y.at).map((x) => x.text.slice(0, 300)))].slice(-5);
+      const last = [...new Set(errors.filter((x) => x.at >= since).sort((x, y) => x.at - y.at).map((x) => x.text.slice(0, 300)))].slice(-5);
       return `${last.length ? `\nThe last errors were:\n  ${last.join('\n  ')}` : ''}\nA copy of the logs is in ${copy}`;
     } catch { return ''; }
   }
@@ -327,7 +328,7 @@ export class Setup {
       for (const v of await readdir(path.join(program, 'versions'))) if (v !== to && !earlier.includes(v)) await rm(path.join(program, 'versions', v), { recursive: true, force: true }).catch(() => {});
       return { from, to, stoppedMs };
     } catch (e) {
-      const why = await this.#lastErrors(installed.data);
+      const why = await this.#lastErrors(installed.data, begin);
       this.#say(`Version ${to} does not run well: ${e.message}${why}\nGoing back to ${from} …`);
       await this.#goBack(program, installed, from);
       throw Object.assign(new SetupError(`The update to ${to} failed, and version ${from} runs again.\n${e.message}${why}`), { cause: e });
@@ -356,6 +357,7 @@ export class Setup {
       await this.#windows.deleteService(i.name);
     }
     if (i.firewall) await this.#windows.closeFirewall(i.name);
+    await this.#windows.deleteProfile(i.name).catch((e) => this.#say(`The empty profile folder of the service could not be removed: ${e.message}`));
     const stays = [];
     if (alsoData) {
       this.#say('Removing settings, database and logs …');
