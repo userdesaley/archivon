@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, watch } from 'vue';
 import { CirclePlay } from '@lucide/vue';
+import { shownAddress } from '../../../server/src/shared/camera-address.js';
 import { LOOK_OF_CAMERA } from '../lib/looks.js';
 import { polled } from '../lib/polled.js';
 import { ago, bytes, go, linkTo, may, number, place, t, when } from '../lib/store.js';
@@ -30,7 +31,8 @@ const clock = (at) => when(at).slice(-8, -3);
         <StateMark :look="LOOK_OF_CAMERA[status?.state] ?? 'unknown'" :text="t(`look.${status?.state ?? 'unknown'}`)" />
         <p v-if="status?.cause" class="soft">{{ t(`cause.${status.cause}`) }}</p>
         <dl>
-          <div v-if="data.camera.address"><dt>{{ t('field.address') }}</dt><dd><bdi dir="ltr" class="mono">{{ data.camera.address }}:{{ data.camera.port }}</bdi></dd></div>
+          <div><dt>{{ t('field.protocol') }}</dt><dd>{{ t(`protocol.${data.camera.protocol}`) }}</dd></div>
+          <div v-if="data.camera.address || data.camera.url"><dt>{{ t('field.address') }}</dt><dd class="break"><bdi dir="ltr" class="mono">{{ shownAddress(data.camera) }}</bdi></dd></div>
           <div v-if="data.camera.networkCard"><dt>{{ t('field.networkCard') }}</dt><dd><bdi dir="ltr" class="mono">{{ data.camera.networkCard }}</bdi></dd></div>
           <div><dt>{{ t('camera.lastData') }}</dt><dd>{{ status && status.lastDataMs !== null ? ago(status.lastDataMs) : '—' }}</dd></div>
           <div><dt>{{ t('camera.restarts') }}</dt><dd><bdi dir="ltr" class="mono">{{ status ? number(status.restarts) : '—' }}</bdi></dd></div>
@@ -59,6 +61,7 @@ const clock = (at) => when(at).slice(-8, -3);
         <p v-if="data.last?.codec && data.last.codec !== 'h264'" class="soft">{{ t('try.codec') }}</p></section>
     </div>
 
+    <p v-if="data.camera.protocol === 'hls'" class="soft">{{ t('hls.note') }}</p>
     <section class="card pad" aria-labelledby="d-rate"><h2 id="d-rate">{{ t('details.rate') }}</h2>
       <p v-if="!minutes.length" class="soft">{{ t('details.rateNone') }}</p>
       <template v-else>

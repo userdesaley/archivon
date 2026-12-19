@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { findProgram } from '../shared/programs.js';
-import { PRESETS } from './sources.js';
+import { inputArgs } from './input.js';
 
 const run = promisify(execFile);
 // The recorder depends on these. Older versions of FFmpeg lack some of them.
@@ -15,29 +15,17 @@ export async function findFfmpeg(dir) {
   const [version, ...help] = await Promise.all([ask('-version'), ...Object.keys(NEEDED).map((topic) => ask('-h', topic))]);
   const missing = Object.entries(NEEDED).flatMap(([topic, names], i) => names.filter((n) => !new RegExp(`^\\s*-${n}\\s`, 'm').test(help[i])).map((n) => `${n} (${topic})`));
   if (missing.length) throw new Error(`this FFmpeg is too old or incomplete, it lacks: ${missing.join(', ')}`);
-  return { file, version: version.split(/\r?\n/)[0] };
-}
-
-/** The address of the network card a source needs, or null when Windows may choose. */
-export const ownAddress = (s) => (s.protocol === 'udp-unicast' ? s.address : s.networkCard ?? null);
-
-/** How FFmpeg receives one source. */
-export function inputArgs(source, studyS) {
-  const own = ownAddress(source);
-  const micro = (s) => String(Math.round(s * 1e6));
-  return [
-    // How long FFmpeg may study a new stream. It must see one keyframe. The pictures from that time are kept.
-    '-analyzeduration', micro(studyS), '-probesize', '50000000',
-    '-timeout', micro(PRESETS[source.preset].limitS),            // without this FFmpeg waits forever on a silent camera
-    ...(own ? ['-localaddr', own] : []),
-    '-buffer_size', '2097152', '-overrun_nonfatal', '1',
-    '-i', `udp://${source.address}:${source.port}`,
-  ];
+  const [protocols, formats] = (await Promise.all([ask('-protocols'), ask('-demuxers')])).map((t) => new Set(t.split(/[\s,]+/)));
+  const has = (type, p, f) => (['async', 'pipe', ...p].every((x) => protocols.has(x)) && ['concat', ...f].every((x) => formats.has(x)) ? [type] : []);
+  // A small FFmpeg may lack some types. The other cameras are recorded all the same.
+  const types = ['udp-multicast', 'udp-unicast', ...has('rtsp', ['tcp', 'udp', 'rtp'], ['rtsp']), ...has('http', ['http', 'tcp'], ['mpegts']), ...has('hls', ['http', 'tcp'], ['hls']), ...has('rtmp', ['rtmp'], ['flv'])];
+  return { file, version: version.split(/\r?\n/)[0], types };
 }
 
 /**
  * The complete list of arguments for one source. Nothing in it is free text from the camera file:
  * every value was checked, and it is passed as a list, never through a shell.
+ * The address of a camera that is asked is not in it either, because of its password.
  */
 export function buildArgs(source, { runDir, segmentS, studyS }) {
   return [
@@ -64,5 +52,13 @@ const CAUSES = [
   [/matches no streams/i, 'no-video'],
   [/codec parameters|dimensions not set|unspecified size/i, 'no-keyframe'],
 ];
+// What the server of a camera answered. It explains an ending only when no picture had come yet.
+const ANSWERS = [
+  [/Codec \((?:mjpeg|mpeg1video|mpeg2video|mpeg4|msmpeg4\w*|h263\w*|vp[89]|av1|libdav1d|libaom\S*|theora|jpeg2000|vvc|flv1?|svq\d)\) not on whitelist/i, 'codec'],
+  [/401 unauthorized|403 forbidden|authorization failed|access denied|authmod=|\bauthfail/i, 'login'],
+  [/\b453 |\b503 service/i, 'camera-full'],
+  [/404 not found|StreamNotFound|\b454 /i, 'not-found'],
+  [/certificate/i, 'certificate'],
+];
 /** What a person should know about why FFmpeg ended, or null. */
-export const causeOf = (messages) => CAUSES.find(([re]) => re.test(messages))?.[1] ?? null;
+export const causeOf = (messages, { answers = false } = {}) => [...(answers ? ANSWERS : []), ...CAUSES].find(([re]) => re.test(messages))?.[1] ?? null;

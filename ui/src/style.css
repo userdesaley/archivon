@@ -93,6 +93,7 @@ main section { display: grid; gap: 10px; }
 .pad { padding: 16px 18px; display: grid; gap: 14px; }
 .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; align-items: end; padding: 14px 16px; }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 14px 20px; align-items: start; }
+.whole { grid-column: 1 / -1; }
 .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
 .stack { display: grid; gap: 12px; align-content: start; }
 .self { justify-self: start; }
@@ -147,6 +148,7 @@ aside .card { padding: 16px; }
 .band, .sample.none { background: repeating-linear-gradient(135deg, var(--hatch) 0 3px, transparent 3px 9px); }
 .span { position: absolute; top: 0; bottom: 0; min-width: 1px; }
 .span.ok, .sample.ok { background: var(--recorded); }
+.span.foreign, .sample.foreign { background: linear-gradient(var(--recorded) 50%, var(--panel) 50%); box-shadow: inset 0 0 0 1px var(--recorded); }
 .span.writing, .sample.writing { background: var(--writing); }
 .span.damaged, .sample.damaged { background: var(--offline); min-width: 3px; }
 .span.deleted, .sample.deleted { background: var(--panel); box-shadow: inset 0 0 0 2px var(--text-2); }
@@ -162,6 +164,7 @@ thead th { font-size: 14px; color: var(--text-2); }
 tbody th, tbody td { border-block-start: 1px solid var(--border); }
 tbody th { font-weight: 600; overflow-wrap: anywhere; }
 td .mono { white-space: nowrap; }
+td.break .mono { white-space: normal; }
 .state { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .state svg { flex: none; }
 .state[data-look="healthy"] { color: var(--healthy); }

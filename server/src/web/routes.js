@@ -72,7 +72,9 @@ export function routes(c) {
       const a = await asked(req, res);
       if (!a) return;
       const asOf = Number(req.query.asOf) || Date.now();
-      const segments = await recordings.find(a.camera.id, a.from, a.to, asOf);
+      const all = await recordings.find(a.camera.id, a.from, a.to, asOf);
+      // Some browsers can't play H.265. They ask for the rest only.
+      const segments = req.query.without === 'hevc' ? all.filter((s) => s.codec !== 'hevc') : all;
       await notePlayback(req, a);
       res.type('application/vnd.apple.mpegurl').set('Cache-Control', 'no-store').send(playlist(segments, new Set(String(req.query.skip ?? '').split(','))));
     } },

@@ -62,9 +62,9 @@ export function overviewRoutes(c, { change, read }) {
         lastHour(),
       ]);
       const of = (...states) => day.filter((x) => states.includes(x._id)).reduce((a, x) => ({ files: a.files + x.files, ms: a.ms + x.ms, bytes: a.bytes + x.bytes }), { files: 0, ms: 0, bytes: 0 });
-      const { address, port, networkCard, ...open } = source;
+      const { address, port, networkCard, url, secretEnd, ...open } = source;
       return {
-        camera: user.permissions.includes('sources.view') ? { ...open, address, port, networkCard } : { id: open.id, name: open.name, enabled: open.enabled, groups: open.groups },
+        camera: user.permissions.includes('sources.view') ? { ...open, address, port, networkCard, url, secretEnd } : { id: open.id, name: open.name, protocol: open.protocol, enabled: open.enabled, groups: open.groups },
         status: statusFor(user, c.getState()).recording.cameras.find((x) => x.id === source.id) ?? null,
         past, hour: hours.cameras.find((x) => x.id === source.id) ?? null,
         last: last && { start: last.startUtc, end: last.endUtc, size: last.size, audio: last.hasAudio ?? false, ...last.video },

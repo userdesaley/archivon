@@ -3,6 +3,7 @@ import express from 'express';
 import { AccountError } from '../shared/accounts.js';
 import { isDatabaseError } from '../shared/database.js';
 import { ROOT } from '../shared/paths.js';
+import { Secrets } from '../shared/secrets.js';
 import { AskError } from '../shared/worker.js';
 import { Brand } from './brand.js';
 import { Documents, SaveError } from './documents.js';
@@ -37,7 +38,7 @@ export function createApp({ basePath, accounts, db, config, getState, ask, log, 
 
   const brand = new Brand(config.dataDir);
   const context = {
-    brand, documents: db ? new Documents({ db, config }) : null, accounts, db, config, getState, ask, log, fileTiming,
+    brand, secrets: new Secrets(config.dataDir), documents: db ? new Documents({ db, config }) : null, accounts, db, config, getState, ask, log, fileTiming,
     ip: (req) => req.socket.remoteAddress ?? '',
     token: tokenOf,
     setCookie(res, token) {

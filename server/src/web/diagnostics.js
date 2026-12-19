@@ -1,6 +1,7 @@
 import { open, readdir, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { readAddress } from '../shared/camera-address.js';
 import { SLUG, VERSION } from '../shared/paths.js';
 import { settingsOf } from '../shared/settings.js';
 
@@ -89,7 +90,7 @@ export class Diagnostics {
       ...title('parts'), ...status.parts.map(json),
       ...title('problems'), json([...status.recording.problems, ...(status.storage?.problems ?? [])]),
       ...title('cameras'), ...status.recording.cameras.map(({ id, name: _, ...x }) => { void _; return `${slugs.get(id) ?? id}: ${json(x)}`; }),
-      ...title('camera settings'), ...cameras.value.map(({ id: _, name: __, address: ___, networkCard, ...x }) => { void _; void __; void ___; return json({ ...x, networkCard: Boolean(networkCard) }); }),
+      ...title('camera settings'), ...cameras.value.map(({ id: _, name: __, address: ___, url, user, networkCard, ...x }) => { void _; void __; void ___; return json({ ...x, scheme: url && readAddress(url)?.scheme, login: user !== undefined, networkCard: Boolean(networkCard) }); }),
       ...title('storage'), ...(status.storage?.locations ?? []).map(json), json({ waiting: status.storage?.waiting, quarantine: status.storage?.quarantine }),
       ...title('settings'), json(settingsOf(config)),
     ];
@@ -97,6 +98,6 @@ export class Diagnostics {
       const list = await lastLines(file, name.startsWith('source-') ? 30 : 200).catch(() => []);
       lines.push(...title(`log ${name}, newest first`), ...list.map((l) => `${l.at} ${l.level} ${l.text}${Object.keys(l.more).length ? ` ${json(l.more)}` : ''}`));
     }
-    return `${redact(lines.join('\n'), users.flatMap((u) => [u.username, u.name]))}\n`;
+    return `${redact(lines.join('\n'), [...users.flatMap((u) => [u.username, u.name]), ...cameras.value.flatMap((x) => [x.user, x.url && readAddress(x.url)?.host, x.url && readAddress(x.url)?.end.slice(1)])])}\n`;
   }
 }

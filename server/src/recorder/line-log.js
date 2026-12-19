@@ -9,6 +9,8 @@ export class LineLog {
   #log; #seen = new Map(); #timer; #rest = ''; #tail = [];
   /** True until the first picture of a run was recorded. */
   joining = false;
+  /** Passwords in all their forms. They are replaced before a message goes anywhere. */
+  hide = [];
 
   constructor(log, everyMs = 60_000) {
     this.#log = log;
@@ -23,7 +25,8 @@ export class LineLog {
   }
 
   #line(raw) {
-    const text = raw.replace(/ @ [0-9a-f]{8,}\]/g, ']').trim();   // the number changes at every start and means nothing
+    let text = raw.replace(/ @ [0-9a-f]{8,}\]/g, ']').trim();   // the number changes at every start and means nothing
+    for (const word of this.hide) text = text.replaceAll(word, '***');
     if (!text || (this.joining && JOINING.test(text))) return;
     this.#tail.push(text);
     if (this.#tail.length > 40) this.#tail.shift();

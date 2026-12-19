@@ -10,7 +10,7 @@ const props = defineProps({
   at: { type: Number, default: null }, writingSince: { type: Number, default: null }, now: { type: Number, required: true },
 });
 const emit = defineEmits(['seek']);
-const KINDS = ['ok', 'none', 'damaged', 'writing', 'deleted'];
+const KINDS = computed(() => ['ok', ...(props.segments.some((s) => s.kind === 'foreign') ? ['foreign'] : []), 'none', 'damaged', 'writing', 'deleted']);
 const MOST = 48;
 
 const view = ref(null);

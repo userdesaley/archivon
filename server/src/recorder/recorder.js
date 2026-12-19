@@ -1,12 +1,17 @@
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { mkdir, statfs } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { ListFile } from '../shared/list-file.js';
+import { isUrlType } from '../shared/camera-address.js';
+import { Secrets } from '../shared/secrets.js';
 import { AskError } from '../shared/worker.js';
+import { writeAuthorities } from './authorities.js';
 import { Camera } from './camera.js';
 import { findFfmpeg } from './ffmpeg.js';
 import { Gate } from './gate.js';
 import { LineLog } from './line-log.js';
+import { limitOf } from './input.js';
 import { parseSources } from './sources.js';
 import { tryCamera } from './try.js';
 
@@ -20,7 +25,7 @@ const TIMING = { sourcesMs: 2_000, checkMs: 1_000, diskMs: 10_000, ffmpegMs: 30_
 export class Recorder extends EventEmitter {
   #config; #log; #openLog; #timing; #cameraTiming; #freeBytes;
   #list; #wallClock; #clockLead = null; #renew = 0;
-  #ffmpeg = null; #version = null; #stopping = false;
+  #ffmpeg = null; #version = null; #types = null; #secrets; #authorities = null; #stopping = false;
   #paused = null;             // null until the disk was looked at; nothing starts before that
   #renewOf = new Map(); #past = new Map(); #trying = null;
   #cameras = new Map(); #logs = new Map(); #gate = new Gate(5, 1_500);
@@ -34,6 +39,7 @@ export class Recorder extends EventEmitter {
     this.#timing = { ...TIMING, ...timing }; this.#cameraTiming = cameraTiming;
     this.#freeBytes = freeBytes ?? (async () => { const d = await statfs(config.recorder.workDir); return d.bavail * d.bsize; });
     this.#wallClock = wallClock;
+    this.#secrets = new Secrets(config.dataDir);
     this.#list = new ListFile({
       dataDir: config.dataDir, name: 'sources', parse: parseSources, log,
       onChange: () => this.#reconcile(), onProblem: (name, on) => this.#problem(name, on),
@@ -42,9 +48,11 @@ export class Recorder extends EventEmitter {
 
   async start() {
     await this.#list.load();
+    await this.#loadSecrets();
+    try { this.#authorities = await writeAuthorities(this.#config.dataDir); } catch (e) { this.#log.error(e, 'the list of trusted certificates could not be written'); }
     this.#every(this.#timing.diskMs, () => this.#checkDisk());
     this.#every(this.#timing.ffmpegMs, () => this.#checkFfmpeg());
-    this.#every(this.#timing.sourcesMs, () => this.#list.check());
+    this.#every(this.#timing.sourcesMs, async () => { if (await this.#loadSecrets()) this.#reconcile(); await this.#list.check(); });
     this.#every(this.#timing.checkMs, async () => {
       const now = Date.now();
       this.#checkClock();
@@ -81,6 +89,19 @@ export class Recorder extends EventEmitter {
     };
   }
 
+  async #loadSecrets() {
+    try {
+      const changed = await this.#secrets.load();
+      if (changed && this.#secrets.damaged) this.#log.error('some camera passwords can not be read, they must be entered again');
+      this.#problem('secrets-damaged', this.#secrets.damaged);
+      return changed;
+    } catch (e) {
+      if (!this.#problems.has('secrets-damaged')) this.#log.error(e, 'the camera passwords can not be read');
+      this.#problem('secrets-damaged', true);
+      return false;
+    }
+  }
+
   /** Starts one camera again, and leaves the others alone. */
   async restart(id) {
     if (!this.#cameras.has(id)) throw new AskError('not-recording');
@@ -89,13 +110,21 @@ export class Recorder extends EventEmitter {
   }
 
   /** Looks for a few seconds at what a camera sends. A second receiver could disturb one that is being recorded. */
-  async try(source) {
-    const same = [...this.#cameras].find(([, c]) => c.source.address === source.address && c.source.port === source.port);
-    if (same) { const { state, cause, fps, mbps, lastDataMs } = same[1].camera.status(Date.now()); return { known: same[0], ok: lastDataMs !== null && lastDataMs < 5_000, state, cause, fps, mbps }; }
+  async try(source, secret) {
+    const place = (s) => (isUrlType(s.protocol) ? (s.secretEnd ? s.id : s.url) : `${s.address}:${s.port}`);
+    const [known, entry] = [...this.#cameras].find(([, c]) => place(c.source) === place(source)) ?? [];
+    if (entry) {
+      const { state, cause, fps, mbps, lastDataMs } = entry.camera.status(Date.now());
+      const ok = lastDataMs !== null && lastDataMs < limitOf(source) * 1000;
+      // A camera that is asked may be asked once more, when it does not work now or its password is a new one.
+      const same = ok && JSON.stringify(secret ?? null) === JSON.stringify(this.#secrets.get(known));
+      if (!isUrlType(source.protocol) || same) return { known, ok, state, cause, fps, mbps };
+    }
     if (!this.#ffmpeg) throw new AskError('ffmpeg-missing');
+    if (!this.#types.includes(source.protocol)) return { ok: false, cause: 'type-missing' };
     if (this.#trying) throw new AskError('busy');
     this.#trying = new AbortController();
-    try { return await tryCamera(this.#ffmpeg, source, { signal: this.#trying.signal }); } finally { this.#trying = null; }
+    try { return await tryCamera(this.#ffmpeg, source, { secret, authorities: this.#authorities, signal: this.#trying.signal }); } finally { this.#trying = null; }
   }
 
   versions() { return { ffmpeg: this.#version }; }
@@ -167,10 +196,11 @@ export class Recorder extends EventEmitter {
   async #checkFfmpeg() {
     if (this.#ffmpeg) return;
     try {
-      const { file, version } = await findFfmpeg(this.#config.recorder.ffmpegDir);
+      const { file, version, types } = await findFfmpeg(this.#config.recorder.ffmpegDir);
       this.#ffmpeg = file;
       this.#version = version;
-      this.#log.info({ file, version }, 'FFmpeg found');
+      this.#types = types;
+      this.#log.info({ file, version, types }, 'FFmpeg found');
       this.#problem('ffmpeg-missing', false);
       this.#reconcile();
     } catch (e) {
@@ -208,11 +238,14 @@ export class Recorder extends EventEmitter {
     return this.#work;
   }
 
+  /** Changes when the password of this camera changes, without being the password. */
+  #printOf(id) { const s = this.#secrets.get(id); return s ? createHash('sha256').update(JSON.stringify(s)).digest('hex') : ''; }
+
   async #match() {
     const wanted = new Map(this.#ffmpeg && this.#paused === false && !this.#stopping
       ? this.#list.items.filter((s) => s.enabled).map((s) => [s.id, s]) : []);
     // Where the files go afterwards, and who may see them, does not matter for the recording.
-    const key = (s) => `${this.#renew} ${this.#renewOf.get(s?.id) ?? 0} ${JSON.stringify(s && { ...s, location: undefined, groups: undefined })}`;
+    const key = (s) => `${this.#renew} ${this.#renewOf.get(s?.id) ?? 0} ${this.#printOf(s?.id)} ${JSON.stringify(s && { ...s, location: undefined, groups: undefined })}`;
     const gone = [...this.#cameras].filter(([id, c]) => c.key !== key(wanted.get(id)));
     // All old ones end first, because a new one may need the port of an old one.
     await Promise.all(gone.map(([, c]) => c.camera.stop()));
@@ -227,7 +260,7 @@ export class Recorder extends EventEmitter {
       this.#logs.set(source.slug, { log, close, lines: new LineLog(log) });
     }
     const { log, lines } = this.#logs.get(source.slug);
-    const camera = new Camera({ source, ffmpeg: this.#ffmpeg, workDir: this.#config.recorder.workDir, gate: this.#gate, log, lines, timing: this.#cameraTiming });
+    const camera = new Camera({ source, secret: this.#secrets.get(id), authorities: this.#authorities, types: this.#types, ffmpeg: this.#ffmpeg, workDir: this.#config.recorder.workDir, gate: this.#gate, log, lines, timing: this.#cameraTiming });
     camera.on('file', (f) => this.emit('file', f));
     camera.on('event', (what, more) => this.#note(id, what, more));
     this.#cameras.set(id, { key, camera, source });

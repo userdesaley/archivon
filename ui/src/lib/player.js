@@ -23,6 +23,9 @@ export class Player {
 
   static supported() { return Hls.isSupported(); }
 
+  /** H.265 depends on the browser, and often on the computer too. */
+  static plays(codec) { return codec !== 'hevc' || (globalThis.ManagedMediaSource ?? globalThis.MediaSource)?.isTypeSupported('video/mp4; codecs="hvc1.1.6.L93.B0"') === true; }
+
   #changed = () => {
     const v = this.#video;
     this.#on.state({ playing: !v.paused && !v.ended, waiting: !v.paused && !v.ended && v.readyState < 3, ended: v.ended });

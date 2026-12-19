@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
 import { FileUp, Plus } from '@lucide/vue';
+import { hasSecretPart, isUrlType, shownAddress, takeApart, typeOf, URL_TYPES } from '../../../server/src/shared/camera-address.js';
 import { suggestSlug } from '../../../server/src/shared/slug.js';
 import { post } from '../lib/api.js';
 import { decodeTable } from '../lib/decode.js';
@@ -19,7 +20,7 @@ const group = ref('');
 const state = ref('');
 const history = ref(null);
 const shown = computed(() => (data.value?.cameras ?? []).filter((c) => (!group.value || c.groups.includes(group.value)) && (!state.value || c.status.state === state.value)
-  && [c.name, c.slug, c.address].some((x) => x.toLowerCase().includes(search.value.trim().toLowerCase()))));
+  && [c.name, c.slug, shownAddress(c)].some((x) => x.toLowerCase().includes(search.value.trim().toLowerCase()))));
 const lookOf = (c) => (lost.value ? 'unknown' : c.status.state);
 const refresh = async () => { await load(); history.value?.load(); };
 
@@ -34,9 +35,35 @@ const isNew = computed(() => !form.value.id);
 const folderName = computed(() => suggestSlug(form.value.name, data.value?.cameras.map((c) => c.slug)));
 const cards = computed(() => (data.value?.cards ?? []).filter((c) => !c.internal || c.address === form.value.networkCard));
 
+const EMPTY = { name: '', slug: '', protocol: 'rtsp', address: '', port: null, networkCard: '', url: '', user: '', transport: 'tcp', anyCertificate: false, preset: 'lan', audio: false, enabled: true, location: '' };
+const PROTOCOLS = ['rtsp', 'udp-multicast', 'udp-unicast', 'http', 'hls', 'rtmp'];
+/** What the server has: the address without its secret end, and whether there is a password. The password itself never comes here. */
+const stored = ref({});
+const password = ref('');
+const passwordTyped = ref(false);
+const byUrl = computed(() => isUrlType(form.value.protocol));
+const endIsKept = computed(() => stored.value.secretEnd && form.value.url === stored.value.url);
+const secure = computed(() => /^https:/i.test(form.value.url.trim()));
+
+/** Somebody pasted or typed an address. Name and password move into their own fields at once. */
+function readUrl() {
+  const text = form.value.url.trim();
+  const type = typeOf(text);
+  if (type && !URL_TYPES[form.value.protocol]?.some((s) => text.toLowerCase().startsWith(`${s}://`))) form.value.protocol = type;
+  else if (type === 'hls') form.value.protocol = 'hls';
+  if (hasSecretPart(text)) return;                               // the server separates the end; it must arrive there complete
+  const parts = takeApart(text);
+  form.value.url = parts.url;
+  if (parts.user !== undefined) form.value.user = parts.user;
+  if (parts.password !== undefined) { password.value = parts.password; passwordTyped.value = true; }
+}
+
 function open(c) {
-  form.value = c ? { ...c, groups: c.groups.join(', '), networkCard: c.networkCard ?? '', location: c.location ?? '' }
-    : { name: '', slug: '', protocol: 'udp-multicast', address: '', port: null, networkCard: '', preset: 'lan', audio: false, enabled: true, groups: data.value.groups.length === 1 ? data.value.groups[0] : '', location: '' };
+  form.value = c ? { ...EMPTY, ...c, groups: c.groups.join(', '), networkCard: c.networkCard ?? '', location: c.location ?? '', user: c.user ?? '' }
+    : { ...EMPTY, groups: data.value.groups.length === 1 ? data.value.groups[0] : '' };
+  stored.value = c ? { url: c.url, secretEnd: c.secretEnd === true, hasPassword: c.hasPassword === true } : {};
+  password.value = '';
+  passwordTyped.value = false;
   version.value = data.value.version;
   issues.value = [];
   tried.value = null;
@@ -44,16 +71,22 @@ function open(c) {
 }
 /** What the server gets: no empty fields, and no network card where it has no meaning. */
 function camera() {
-  const { status: _, networkCard, location, groups, slug, ...c } = form.value;
-  void _;
-  return { ...c, slug: slug || undefined, location: location || undefined, networkCard: (c.protocol === 'udp-multicast' && networkCard) || undefined, groups: groups.split(',').map((g) => g.trim()).filter(Boolean) };
+  const { status: _, hasPassword: __, networkCard, location, groups, slug, address, port, url, user, transport, anyCertificate, secretEnd: ___, ...c } = form.value;
+  void _; void __; void ___;
+  const how = !byUrl.value ? { address, port } : {
+    url: url.trim(), user: user || undefined, ...(endIsKept.value ? { secretEnd: true } : {}),
+    ...(c.protocol === 'rtsp' ? { transport } : ['http', 'hls'].includes(c.protocol) ? { anyCertificate: secure.value && anyCertificate } : {}),
+  };
+  return { ...c, ...how, slug: slug || undefined, location: location || undefined, networkCard: (c.protocol === 'udp-multicast' && networkCard) || undefined, groups: groups.split(',').map((g) => g.trim()).filter(Boolean) };
 }
+/** Undefined means: keep the one that is stored. A new login without a password means an empty one. */
+const newPassword = () => (byUrl.value && form.value.user && (passwordTyped.value || !stored.value.hasPassword) && (passwordTyped.value || isNew.value) ? password.value : undefined);
 async function marking(job) { issues.value = []; try { return await job(); } catch (e) { issues.value = e.issues ?? []; throw e; } }
-async function save() { await marking(() => post('api/sources/save', { camera: camera(), version: version.value })); say('cameras.saved'); await refresh(); }
+async function save() { await marking(() => post('api/sources/save', { camera: camera(), version: version.value, password: newPassword() })); password.value = ''; say('cameras.saved'); await refresh(); }
 async function tryIt() {
   trying.value = true;
   tried.value = null;
-  try { tried.value = await marking(() => post('api/sources/try', { camera: camera() })); } catch (e) { if (!ended(e)) tried.value = { error: t(`error.${e.code}`) }; }
+  try { tried.value = await marking(() => post('api/sources/try', { camera: camera(), password: newPassword() })); } catch (e) { if (!ended(e)) tried.value = { error: t(`error.${e.code}`) }; }
   trying.value = false;
 }
 
@@ -111,7 +144,7 @@ onMounted(load);
         <tr v-for="c in shown" :key="c.id">
           <th scope="row"><a v-if="may('health.view')" :href="linkTo('camera', { id: c.id })" @click.exact.prevent="go('camera', { id: c.id })"><bdi>{{ c.name }}</bdi></a><bdi v-else>{{ c.name }}</bdi><span class="soft line"><bdi dir="ltr" class="mono">{{ c.slug }}</bdi></span></th>
           <td class="main"><StateMark :look="LOOK_OF_CAMERA[lookOf(c)] ?? 'unknown'" :text="t(`look.${lookOf(c)}`)" /><p v-if="!lost && c.status.cause" class="soft">{{ t(`cause.${c.status.cause}`) }}</p></td>
-          <td :data-label="t('field.address')"><bdi dir="ltr" class="mono">{{ c.address }}:{{ c.port }}</bdi></td>
+          <td :data-label="t('field.address')" class="break"><bdi dir="ltr" class="mono">{{ shownAddress(c) }}</bdi></td>
           <td :data-label="t('field.groups')"><bdi>{{ c.groups.join(', ') || '—' }}</bdi></td>
           <td class="main"><div class="row">
             <button v-if="manage" type="button" :disabled="data.broken" @click="open(c)">{{ t('action.change') }}</button>
@@ -127,10 +160,16 @@ onMounted(load);
     <div class="fields">
       <FieldLine name="name" texts="camera" :issues="issues" :label="t('field.name')"><input v-model="form.name" required maxlength="80" dir="auto"></FieldLine>
       <FieldLine name="slug" texts="camera" :issues="issues" :label="t('field.slug')" :hint="t(isNew ? 'field.slug.new' : 'field.slug.fixed')"><input v-model="form.slug" dir="ltr" maxlength="40" spellcheck="false" autocapitalize="none" :placeholder="folderName" :disabled="!isNew"></FieldLine>
-      <FieldLine name="protocol" texts="camera" :issues="issues" :label="t('field.protocol')"><select v-model="form.protocol"><option value="udp-multicast">{{ t('protocol.udp-multicast') }}</option><option value="udp-unicast">{{ t('protocol.udp-unicast') }}</option></select></FieldLine>
-      <FieldLine name="address" texts="camera" :issues="issues" :label="t('field.address')" :hint="t(`field.address.${form.protocol}`)"><input v-model.trim="form.address" required dir="ltr" inputmode="decimal" :list="form.protocol === 'udp-unicast' ? 'own-addresses' : undefined"></FieldLine>
+      <FieldLine name="protocol" texts="camera" :issues="issues" :label="t('field.protocol')"><select v-model="form.protocol"><option v-for="p in PROTOCOLS" :key="p" :value="p">{{ t(`protocol.${p}`) }}</option></select></FieldLine>
+      <template v-if="byUrl">
+        <FieldLine name="url" class="whole" texts="camera" :issues="issues" :label="t('field.url')" :hint="t(endIsKept ? 'field.url.secretEnd' : `field.url.${form.protocol}`)"><input v-model="form.url" required maxlength="900" dir="ltr" spellcheck="false" autocapitalize="none" autocomplete="off" @change="readUrl"></FieldLine>
+        <FieldLine name="user" texts="camera" :issues="issues" :label="t('field.user')" :hint="t('field.user.hint')"><input v-model.trim="form.user" maxlength="100" dir="ltr" spellcheck="false" autocapitalize="none" autocomplete="off"></FieldLine>
+        <FieldLine v-if="form.user" name="password" texts="camera" :issues="issues" :label="t('field.password')" :hint="isNew ? null : t(stored.hasPassword ? 'field.password.kept' : 'field.password.none')"><input v-model="password" type="password" maxlength="200" dir="ltr" autocomplete="new-password" :placeholder="stored.hasPassword && !passwordTyped ? '••••••••' : ''" @input="passwordTyped = true"></FieldLine>
+        <FieldLine v-if="form.protocol === 'rtsp'" name="transport" texts="camera" :issues="issues" :label="t('field.transport')"><select v-model="form.transport"><option value="tcp">{{ t('transport.tcp') }}</option><option value="udp">{{ t('transport.udp') }}</option></select></FieldLine>
+      </template>
+      <FieldLine v-if="!byUrl" name="address" texts="camera" :issues="issues" :label="t('field.address')" :hint="t(`field.address.${form.protocol}`)"><input v-model.trim="form.address" required dir="ltr" inputmode="decimal" :list="form.protocol === 'udp-unicast' ? 'own-addresses' : undefined"></FieldLine>
       <datalist id="own-addresses"><option v-for="c in data?.cards" :key="c.address" :value="c.address">{{ c.name }}</option></datalist>
-      <FieldLine name="port" texts="camera" :issues="issues" :label="t('field.port')"><input v-model.number="form.port" type="number" min="1" max="65535" required dir="ltr"></FieldLine>
+      <FieldLine v-if="!byUrl" name="port" texts="camera" :issues="issues" :label="t('field.port')"><input v-model.number="form.port" type="number" min="1" max="65535" required dir="ltr"></FieldLine>
       <FieldLine v-if="form.protocol === 'udp-multicast'" name="networkCard" texts="camera" :issues="issues" :label="t('field.networkCard')" :hint="t('field.networkCard.hint')">
         <select v-model="form.networkCard"><option value="">{{ t('field.networkCard.any') }}</option><option v-for="c in cards" :key="c.address" :value="c.address">{{ c.name }} ({{ c.address }})</option><option v-if="form.networkCard && !cards.some((c) => c.address === form.networkCard)" :value="form.networkCard">{{ form.networkCard }}</option></select>
       </FieldLine>
@@ -142,7 +181,9 @@ onMounted(load);
       <label class="check"><input v-model="form.enabled" type="checkbox">{{ t('field.enabled') }}</label>
       <label class="check"><input v-model="form.audio" type="checkbox">{{ t('field.audio') }}</label>
     </div>
-    <div class="row"><button type="button" :disabled="trying || !form.address || !form.port" @click="tryIt">{{ t(trying ? 'try.running' : 'try.button') }}</button>
+    <div v-if="byUrl && secure && form.protocol !== 'rtsp'"><label class="check"><input v-model="form.anyCertificate" type="checkbox">{{ t('field.anyCertificate') }}</label><p class="soft">{{ t('field.anyCertificate.about') }}</p></div>
+    <p v-if="form.protocol === 'hls'" class="soft">{{ t('hls.note') }}</p>
+    <div class="row"><button type="button" :disabled="trying || (byUrl ? !form.url : !form.address || !form.port)" @click="tryIt">{{ t(trying ? 'try.running' : 'try.button') }}</button>
       <button v-if="!isNew" type="button" @click="ask(removing, form)">{{ t('cameras.remove') }}</button></div>
     <div role="status">
       <p v-if="tried?.error" class="notice bad">{{ tried.error }}</p>
@@ -151,7 +192,7 @@ onMounted(load);
         <bdi v-if="tried.fps" dir="ltr" class="mono">{{ number(tried.fps) }} fps</bdi>
         <bdi v-if="tried.mbps" dir="ltr" class="mono">{{ number(tried.mbps, 1) }} Mbps</bdi>
         <span v-if="tried.codec && tried.codec !== 'h264'" class="line">{{ t('try.codec') }}</span></p>
-      <p v-else-if="tried" class="notice">{{ t(`try.${tried.cause ?? 'no-data'}`) }}</p>
+      <p v-else-if="tried" class="notice">{{ tried.cause === 'codec' && tried.codec ? t('try.wrongCodec', { codec: tried.codec.toUpperCase() }) : t(`try.${tried.cause ?? 'no-data'}`) }}</p>
     </div>
   </FormDialog>
   <FormDialog ref="removing" danger action="cameras.remove" :title="`${t('cameras.remove')}: ${asked.name}`" :save="remove"><p>{{ t('cameras.removeAsk') }}</p></FormDialog>
@@ -162,10 +203,11 @@ onMounted(load);
       <p v-if="table.unknownColumns.length" class="notice">{{ t('import.columns') }} <bdi>{{ table.unknownColumns.join(', ') }}</bdi></p>
       <div class="scroll tall" tabindex="0" role="region" :aria-label="t('import.title')"><table class="matrix">
         <thead><tr><th scope="col">{{ t('import.line') }}</th><th scope="col">{{ t('field.name') }}</th><th scope="col">{{ t('field.address') }}</th><th scope="col">{{ t('field.groups') }}</th><th scope="col">{{ t('import.result') }}</th></tr></thead>
-        <tbody><tr v-for="l in table.lines" :key="l.line"><td>{{ l.line }}</td><th scope="row"><bdi>{{ l.name }}</bdi><span class="soft line"><bdi dir="ltr" class="mono">{{ l.slug }}</bdi></span></th><td><bdi dir="ltr" class="mono">{{ l.address }}:{{ l.port }}</bdi></td><td><bdi>{{ l.groups.join(', ') }}</bdi></td>
+        <tbody><tr v-for="l in table.lines" :key="l.line"><td>{{ l.line }}</td><th scope="row"><bdi>{{ l.name }}</bdi><span class="soft line"><bdi dir="ltr" class="mono">{{ l.slug }}</bdi></span></th><td><bdi dir="ltr" class="mono">{{ shownAddress(l) }}</bdi></td><td><bdi>{{ l.groups.join(', ') }}</bdi></td>
           <td><span v-if="!l.issues.length">{{ t('import.ok') }}</span><span v-for="(i, n) in l.issues" :key="n" class="wrong line">{{ wrongText(i) }}</span></td></tr></tbody>
       </table></div>
       <p class="soft">{{ t('import.note') }}</p>
+      <p v-if="table.lines.some((l) => l.url)" class="soft">{{ t('import.passwords') }}</p>
     </template>
   </FormDialog>
 </template>

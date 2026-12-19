@@ -36,7 +36,7 @@ async function bringBack() { await post(`${props.path}/bring-back`, { id: chosen
         <ul>
           <li v-for="x in c.changes" :key="x.id">
             <strong v-if="x.name"><bdi>{{ x.name }}</bdi>: {{ t(`history.${x.what}`) }}</strong>
-            <span v-for="f in x.fields" :key="f.field" class="soft">{{ nameOf(f.field) }}: <bdi>{{ show(f.before) }}</bdi> {{ t('history.to') }} <bdi>{{ show(f.after) }}</bdi></span>
+            <span v-for="f in x.fields" :key="f.field" class="soft"><template v-if="f.field === 'password'">{{ t('history.password') }}</template><template v-else>{{ nameOf(f.field) }}: <bdi>{{ show(f.before) }}</bdi> {{ t('history.to') }} <bdi>{{ show(f.after) }}</bdi></template></span>
           </li>
         </ul>
         <button v-if="i > 0 && may(manage)" type="button" @click="ask(c)">{{ t('history.back') }}</button>

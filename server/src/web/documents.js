@@ -89,8 +89,11 @@ export class Documents {
     await this.#db.changes.insertOne({ kind, at: new Date(), username: null, value: now.value, version: now.version, changes, outside: true });
   }
 
-  /** Changes one document. `change` gets the present value and returns the new one. */
-  save(kind, version, change, by) {
+  /**
+   * Changes one document. `change` gets the present value and returns the new one.
+   * `passwords()` gives the ids whose password is changed at the same time. The history says only that.
+   */
+  save(kind, version, change, by, passwords = () => []) {
     return this.#inTurn(async () => {
       const k = this.#kind(kind);
       const now = await this.#load(kind);
@@ -99,6 +102,11 @@ export class Documents {
       await this.#noteOutsideChange(kind, now);
       const value = k.check(await change(structuredClone(now.value)), now.value);
       const changes = differences(kind, now.value, value);
+      for (const id of passwords()) {
+        let entry = changes.find((x) => x.id === id);
+        if (!entry) { entry = { what: 'changed', id, name: value.find((x) => x.id === id)?.name ?? '', fields: [] }; changes.push(entry); }
+        if (entry.what === 'changed') entry.fields.push({ field: 'password', before: '•••', after: '•••' });
+      }
       if (!changes.length) return now;
       const text = `${JSON.stringify(value, null, 2)}\n`;
       await writeWhole(k.file, text);

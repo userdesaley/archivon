@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { parseSources } from '../recorder/sources.js';
+import { isUrlType, originOf, takeApart } from '../shared/camera-address.js';
 import { ListError } from '../shared/list-file.js';
 import { maySee } from '../shared/permissions.js';
 import { suggestSlug } from '../shared/slug.js';
@@ -15,7 +16,7 @@ const networkCards = () => Object.entries(os.networkInterfaces()).flatMap(([name
 
 /** The addresses for cameras and storage folders. */
 export function deviceRoutes(c, { change, read, versions }) {
-  const { accounts, documents, db, ask } = c;
+  const { accounts, documents, db, ask, secrets } = c;
   const notFound = () => new SaveError(404, 'not-found');
   const groupsOf = (cameras) => [...new Set(cameras.flatMap((x) => x.groups))].sort();
 
@@ -33,6 +34,35 @@ export function deviceRoutes(c, { change, read, versions }) {
   async function checkLocation(id) {
     if (id !== undefined && !(await documents.read('locations')).value.some((l) => l.id === id)) throw new SaveError(400, 'mistakes', [{ field: 'location', code: 'invalid' }]);
   }
+  /**
+   * Separates what is secret from what goes into the camera file. `password` is undefined when nobody typed one.
+   * A stored password is used again only for the same computer: otherwise somebody who may change cameras, but does
+   * not know the password, could send it to a computer of their own.
+   * Returns {entry, secret}. secret: null for none, undefined when it stays as it is.
+   */
+  function separate(camera, before, password) {
+    const { hasPassword: _, status: __, password: ___, ...entry } = camera;
+    void _; void __; void ___;
+    if (!isUrlType(entry.protocol)) return { entry, secret: null };
+    const parts = takeApart(entry.url);
+    const old = before ? secrets.get(before.id) : null;
+    entry.url = parts.url;
+    entry.user = parts.user || entry.user || undefined;
+    const origin = originOf(entry.url);
+    const mine = old?.origin === origin && before?.url !== undefined ? old : null;
+    const keepEnd = parts.end === undefined && camera.secretEnd === true && before?.secretEnd === true && before.url === entry.url && mine !== null;
+    const end = parts.end ?? (keepEnd ? mine.end : undefined);
+    entry.secretEnd = end === undefined ? undefined : true;
+    const typed = parts.password ?? (typeof password === 'string' ? password : undefined);
+    if (entry.user === undefined && end === undefined) return { entry, secret: null };
+    if (origin === null) return { entry, secret: undefined };    // the address is wrong, which is said elsewhere
+    if (entry.user !== undefined && typed === undefined && mine?.password === undefined) throw new SaveError(400, 'mistakes', [{ field: 'password', code: old ? 'again' : 'missing' }]);
+    if ((typed ?? '').length > 200 || /[\u0000-\u001f]/.test(typed ?? '')) throw new SaveError(400, 'mistakes', [{ field: 'password', code: 'invalid' }]);
+    const secret = { origin, ...(entry.user === undefined ? {} : { password: typed ?? mine.password }), ...(end === undefined ? {} : { end }) };
+    return { entry, secret: JSON.stringify(secret) === JSON.stringify(old) ? undefined : secret };
+  }
+  const hasPassword = (x) => isUrlType(x.protocol) && secrets.get(x.id)?.origin === originOf(x.url);
+
   /** Keeps the mistakes of one entry. One in another entry would be a mistake that was there before. */
   async function naming(index, job) {
     try { return await job(); } catch (e) {
@@ -45,31 +75,39 @@ export function deviceRoutes(c, { change, read, versions }) {
     read('/api/sources', 'sources.view', async ({ user }) => {
       const [{ value, version, broken }, folders] = await Promise.all([documents.read('cameras'), documents.read('locations')]);
       const seen = value.filter((x) => maySee(user.groups, x.groups));
+      await secrets.load();
       const states = new Map(statusFor(user, c.getState()).recording.cameras.map((x) => [x.id, x]));
       return {
-        version, broken, cameras: seen.map((x) => { const s = states.get(x.id); return { ...x, status: s ? { state: s.state, cause: s.cause } : { state: 'unknown', cause: null } }; }),
+        version, broken, cameras: seen.map((x) => { const s = states.get(x.id); return { ...x, ...(isUrlType(x.protocol) ? { hasPassword: hasPassword(x) } : {}), status: s ? { state: s.state, cause: s.cause } : { state: 'unknown', cause: null } }; }),
         groups: user.groups ?? groupsOf(value), cards: networkCards(), folders: folders.value.map(({ id, name, default: d }) => ({ id, name, default: d })),
       };
     }),
-    change('/api/sources/save', 'sources.manage', async ({ camera, version }, who) => {
+    change('/api/sources/save', 'sources.manage', async ({ camera, version, password }, who) => {
       if (typeof camera !== 'object' || camera === null) throw new SaveError(400, 'mistakes', []);
       await checkLocation(camera.location);
       const id = camera.id ?? randomUUID();
       let index;
+      let secret;
+      await secrets.load();
       const saved = await naming(() => index, () => documents.save('cameras', version, (list) => {
         const before = camera.id ? find(list, id, who.actor) : null;
         checkGroups(who.actor, before?.groups ?? [], camera.groups);
         index = before ? list.indexOf(before) : list.length;
         const slug = camera.slug || before?.slug || suggestSlug(camera.name, list.map((x) => x.slug));
-        list[index] = { ...camera, id, slug };
+        const apart = separate(camera, before, password);
+        ({ secret } = apart);
+        list[index] = { ...apart.entry, id, slug };
         return list;
-      }, who));
+      }, who, () => (secret ? [id] : [])));
+      // The recorder may see the new list first. It then waits for the password, and never uses one for another computer.
+      await secrets.change(secret === undefined ? {} : { [id]: secret }, saved.value.map((x) => x.id));
       await accounts.audit({ ...who, action: 'cameras-changed', detail: { camera: String(camera.name), cameraId: id } });
       return { id, version: saved.version };
     }),
     change('/api/sources/remove', 'sources.manage', async ({ id, version }, who) => {
       let name;
-      await documents.save('cameras', version, (list) => { ({ name } = find(list, id, who.actor)); return list.filter((x) => x.id !== id); }, who);
+      const saved = await documents.save('cameras', version, (list) => { ({ name } = find(list, id, who.actor)); return list.filter((x) => x.id !== id); }, who);
+      await secrets.change({}, saved.value.map((x) => x.id));
       await accounts.audit({ ...who, action: 'cameras-changed', detail: { camera: name, cameraId: id, removed: true } });
     }),
     change('/api/sources/restart', 'sources.restart', async ({ id }, who) => {
@@ -77,20 +115,24 @@ export function deviceRoutes(c, { change, read, versions }) {
       await ask('recorder', 'restart-camera', { id });
       await accounts.audit({ ...who, action: 'camera-restarted', detail: { camera: name, cameraId: id } });
     }),
-    change('/api/sources/try', 'sources.manage', async ({ camera }, who) => {
-      const { id: _, location: __, ...rest } = camera ?? {};
+    change('/api/sources/try', 'sources.manage', async ({ camera, password }, who) => {
+      const { value } = await documents.read('cameras');
+      await secrets.load();
+      const before = typeof camera?.id === 'string' ? find(value, camera.id, who.actor) : null;
+      const { entry, secret } = separate(camera ?? {}, before, password);
+      const { id: _, location: __, ...rest } = entry;
       void _; void __;
       let source;
       try {
-        [source] = parseSources(JSON.stringify([{ name: 'x', groups: [], ...rest, id: randomUUID(), slug: 'x' }]));
+        [source] = parseSources(JSON.stringify([{ ...rest, name: 'x', groups: [], id: randomUUID(), slug: 'x' }]));
       } catch (e) {
         if (e instanceof ListError) throw new SaveError(400, 'mistakes', e.issues.map(({ field, code }) => ({ field, code })));
         throw e;
       }
-      const { value } = await documents.read('cameras');
-      const other = value.find((x) => x.address === source.address && x.port === source.port);
-      if (other && !maySee(who.actor.groups, other.groups)) throw new SaveError(400, 'mistakes', [{ field: 'port', code: 'duplicate' }]);
-      const result = await ask('recorder', 'try-camera', { source }, 32_000);
+      const url = source.url !== undefined;
+      const other = value.find((x) => (url ? x.url === source.url && !x.secretEnd && !source.secretEnd : x.address !== undefined && x.address === source.address && x.port === source.port));
+      if (other && !maySee(who.actor.groups, other.groups)) throw new SaveError(400, 'mistakes', [{ field: url ? 'url' : 'port', code: 'duplicate' }]);
+      const result = await ask('recorder', 'try-camera', { source: before ? { ...source, id: before.id } : source, secret: secret === undefined ? secrets.get(before.id) : secret }, 32_000);
       if (!result.known) return result;
       const last = await db.recordings.findOne({ sourceId: result.known }, { sort: { startUtc: -1 }, projection: { video: 1 } });
       return { ...result, codec: last?.video?.codec ?? null, width: last?.video?.width ?? null, height: last?.video?.height ?? null };
@@ -104,10 +146,11 @@ export function deviceRoutes(c, { change, read, versions }) {
       let lines = [];
       const job = (list) => {
         const taken = [...list.map((x) => x.slug), ...table.cameras.map((x) => x.camera.slug)].filter(Boolean);
-        lines = table.cameras.map(({ line, camera }) => {
+        lines = table.cameras.map(({ line, camera, password }) => {
           const slug = camera.slug || suggestSlug(camera.name, taken);
           taken.push(slug);
-          const entry = { line, camera: { id: randomUUID(), ...camera, slug }, issues: [] };
+          const entry = { line, camera: { id: randomUUID(), ...camera, slug }, issues: [], secret: null };
+          try { const apart = separate(entry.camera, null, password); entry.camera = apart.entry; entry.secret = apart.secret ?? null; } catch (e) { entry.issues = e.issues; entry.camera.url = takeApart(camera.url).url; return entry; }
           try { [entry.camera] = parseSources(JSON.stringify([entry.camera])); } catch (e) { entry.issues = (e.issues ?? [{ field: '', code: 'invalid' }]).map(({ field, code }) => ({ field, code })); }
           try { checkGroups(who.actor, [], entry.camera.groups); } catch (e) { entry.issues.push(...e.issues); }
           return entry;
@@ -120,10 +163,12 @@ export function deviceRoutes(c, { change, read, versions }) {
       };
       let next = version;
       if (add === true) {
-        next = (await documents.save('cameras', version, job, who)).version;
+        const saved = await documents.save('cameras', version, job, who);
+        next = saved.version;
+        await secrets.change(Object.fromEntries(lines.filter((x) => !x.issues.length && x.secret).map((x) => [x.camera.id, x.secret])), saved.value.map((x) => x.id));
         await accounts.audit({ ...who, action: 'cameras-changed', detail: { cameras: lines.filter((x) => !x.issues.length).length, added: true } });
       } else job((await documents.read('cameras')).value);
-      return { version: next, unknownColumns: table.unknownColumns, lines: lines.map(({ line, camera, issues }) => ({ line, issues, name: camera.name, slug: camera.slug, protocol: camera.protocol, address: camera.address, port: camera.port, groups: camera.groups })) };
+      return { version: next, unknownColumns: table.unknownColumns, lines: lines.map(({ line, camera, issues }) => ({ line, issues, name: camera.name, slug: camera.slug, protocol: camera.protocol, address: camera.address, port: camera.port, url: camera.url, secretEnd: camera.secretEnd, user: camera.user, groups: camera.groups })) };
     }),
     ...versions('/api/sources', 'cameras', 'sources.view', 'sources.manage'),
   ];

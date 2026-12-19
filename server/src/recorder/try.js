@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import { hasAddress } from './camera.js';
-import { causeOf, inputArgs, ownAddress } from './ffmpeg.js';
+import { isUrlType } from '../shared/camera-address.js';
+import { causeOf } from './ffmpeg.js';
+import { feedFor, folderFor, inputArgs, ownAddress, secretFits } from './input.js';
 
 const VIDEO = /Stream #0:\d+.*?: Video: (\w+).*?, (\d{2,5})x(\d{2,5})/;
 
@@ -9,13 +11,16 @@ const VIDEO = /Stream #0:\d+.*?: Video: (\w+).*?, (\d{2,5})x(\d{2,5})/;
  * Returns {ok: true, codec, width, height, fps, mbps, audio} or {ok: false, cause}.
  * `signal` ends it early; it always ends within `limitMs`, and FFmpeg with it.
  */
-export async function tryCamera(ffmpeg, source, { seconds = 4, studyS = 10, limitMs = 25_000, signal } = {}) {
+export async function tryCamera(ffmpeg, source, { secret = null, authorities, seconds = 4, studyS = 10, limitMs = 25_000, signal } = {}) {
+  const asked = isUrlType(source.protocol);
+  if (asked && !secretFits(source, secret)) return { ok: false, cause: 'password-missing' };
   const own = ownAddress(source);
   if (own && !hasAddress(own)) return { ok: false, cause: 'network-card' };
   const child = spawn(ffmpeg, [
     '-hide_banner', '-nostats', '-loglevel', 'info', '-progress', 'pipe:2', ...inputArgs(source, studyS),
     '-map', '0:v:0', '-c', 'copy', '-t', String(seconds), '-f', 'mpegts', 'pipe:1',
-  ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', ...(asked ? ['pipe'] : [])], cwd: folderFor(source, authorities) });
+  if (asked) { child.stdio[3].on('error', () => {}); child.stdio[3].end(feedFor(source, secret, { studyS, authorities })); }
   const kill = () => child.kill('SIGKILL');
   signal?.addEventListener('abort', kill);
   const limit = setTimeout(kill, limitMs);
@@ -30,7 +35,9 @@ export async function tryCamera(ffmpeg, source, { seconds = 4, studyS = 10, limi
   const last = (name) => Number([...text.matchAll(new RegExp(`^${name}=(\\d+)`, 'gm'))].at(-1)?.[1] ?? 0);
   const frames = last('frame');
   const video = text.match(VIDEO);
-  if (!frames || !video) return { ok: false, cause: causeOf(text) ?? (text.includes('Audio:') && !text.includes('Video:') ? 'no-video' : 'no-data') };
+  const cause = causeOf(text, { answers: asked && (!frames || /not on whitelist/.test(text)) });
+  if (cause === 'codec') return { ok: false, cause, codec: text.match(/Codec \((\w+)\) not on whitelist/)[1] };
+  if (!frames || !video) return { ok: false, cause: cause ?? (text.includes('Audio:') && !text.includes('Video:') ? 'no-video' : 'no-data') };
   const outS = last('out_time_us') / 1e6;
   const said = Number(text.match(/Video:.*?, ([\d.]+) fps/)?.[1]);
   return {

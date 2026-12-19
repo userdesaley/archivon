@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { MongoClient } from 'mongodb';
 import { decodeTable } from '../../ui/src/lib/decode.js';
 import { tryFolder } from '../src/mover/try-folder.js';
 import { tryCamera } from '../src/recorder/try.js';
@@ -14,6 +15,7 @@ import { suggestSlug } from '../src/shared/slug.js';
 import { camerasFrom, readCsv } from '../src/web/csv.js';
 import { redact } from '../src/web/diagnostics.js';
 import { ADMIN, camera, cleanup, freeUdpPort, isAlive, makeVideo, send, signIn, startArchivon, startDatabase, tempDir, waitFor } from './helpers.js';
+import { webCamera, withLogin } from './made-up-cameras.js';
 
 const FOLDER = '00000000-0000-4000-8000-0000000000aa';
 
@@ -112,6 +114,7 @@ describe('cameras and storage folders on the screen', () => {
     for (const groups of [['north'], ['south']]) c.first.push(camera(await freeUdpPort(), { groups }));
     for (const x of c.first) send(suite, video, x);
     const uri = (await startDatabase(suite)).uri('devices');
+    c.uri = uri;
     c.root = path.join(c.dir, 'recordings');
     c.app = await startArchivon(suite, c.dir, c.first, { database: uri, locations: [{ id: FOLDER, name: 'Main', root: c.root, default: true }] });
     c.db = new Database(uri);
@@ -164,7 +167,7 @@ describe('cameras and storage folders on the screen', () => {
     const [first] = c.first;
     for (const [over, want] of [
       [{ name: ' ' }, ['name invalid']], [{ port: 0 }, ['port invalid']], [{ port: '5' }, ['port invalid']], [{ address: '300.1.1.1' }, ['address invalid']], [{ address: 'x & calc' }, ['address invalid']],
-      [{ protocol: 'rtsp' }, ['protocol invalid']], [{ slug: 'A b' }, ['slug invalid']], [{ slug: '../x' }, ['slug invalid']], [{ slug: first.slug }, ['slug duplicate']], [{ port: first.port }, ['port duplicate']],
+      [{ protocol: 'srt' }, ['protocol invalid']], [{ slug: 'A b' }, ['slug invalid']], [{ slug: '../x' }, ['slug invalid']], [{ slug: first.slug }, ['slug duplicate']], [{ port: first.port }, ['port duplicate']],
       [{ groups: 'x' }, ['groups invalid']], [{ location: first.id }, ['location invalid']], [{ extra: 1 }, ['extra invalid']], [{ name: '', port: 99999 }, ['name invalid', 'port invalid']],
     ]) {
       const r = await c.admin.post('api/sources/save', { version, camera: await fresh(over) });
@@ -221,6 +224,83 @@ describe('cameras and storage folders on the screen', () => {
     assert.equal((await c.pids())[c.first[1].id], pids[c.first[1].id]);
     assert.deepEqual((await c.admin.post('api/sources/try', { camera: { ...rest, port: 0 } })).issues, [{ field: 'port', code: 'invalid' }]);
     assert.ok(isAlive(pids[c.first[1].id]));
+  });
+
+  test('a camera password goes in and never comes out', async (t) => {
+    const password = 'Pä:ss@w/ord 7%'; // clean-ok: made-up
+    const forms = [password, encodeURIComponent(password), 'ss@w', 'ss%40w', Buffer.from(`viewer7:${password}`).toString('base64')];
+    const own = await webCamera(t, c.video, { user: 'viewer7', password });
+    const other = await webCamera(t, c.video, { user: 'viewer7', password });
+    const answers = [];
+    const post = async (p, body) => { const r = await c.admin.post(p, body); answers.push(r); return r; };
+    const list = async () => { const r = await c.admin.get('api/sources'); answers.push(r); return r; };
+    await c.admin.post('api/settings/save', { version: (await c.admin.get('api/settings')).version, values: { logLevel: 'debug' } });
+
+    // Pasted as one address
+    const camera = { name: 'With login', protocol: 'http', url: withLogin(own.url, 'viewer7', password), groups: [] };
+    assert.equal((await post('api/sources/try', { camera })).ok, true);
+    assert.equal((await post('api/sources/try', { camera: { ...camera, url: withLogin(own.url, 'viewer7', 'no') } })).cause, 'login');
+    const { id } = await post('api/sources/save', { version: (await list()).version, camera });
+    const mine = async () => (await list()).cameras.find((x) => x.id === id);
+    const saved = await mine();
+    assert.deepEqual([saved.url, saved.user, saved.hasPassword], [own.url, 'viewer7', true]);
+    await waitFor('it to record', async () => (await c.app.health()).recording.cameras.find((x) => x.id === id)?.lastDataMs < 3000, 30_000);
+
+    // Without typing it again: the same computer may have it, another one may not.
+    const change = async (over, more = {}) => post('api/sources/save', { version: (await list()).version, camera: { ...await mine(), ...over }, ...more });
+    assert.equal((await post('api/sources/try', { camera: await mine() })).ok, true);
+    const asked = other.asked;
+    for (const url of [other.url, own.url.replace('http:', 'https:'), own.url.replace('127.0.0.1', 'localhost')]) {
+      assert.deepEqual((await change({ url })).issues, [{ field: 'password', code: 'again' }], url);
+      assert.deepEqual((await post('api/sources/try', { camera: { ...await mine(), url } })).issues, [{ field: 'password', code: 'again' }], url);
+    }
+    assert.equal(other.asked, asked);
+    assert.equal((await change({ name: 'Renamed' })).status, 200);
+    assert.equal((await change({}, { password: 'another one' })).status, 200);
+    assert.equal((await change({}, { password })).status, 200);
+    assert.deepEqual((await post('api/sources/save', { version: (await list()).version, camera: { name: 'x', protocol: 'rtsp', url: 'rtsp://cam.test/x', user: 'a', groups: [] } })).issues, [{ field: 'password', code: 'missing' }]);
+
+    // A password in the end of the address
+    const tail = `${new URL(own.url).origin}/live.ts?user=viewer7&password=${encodeURIComponent(password)}`;
+    const second = await post('api/sources/save', { version: (await list()).version, camera: { name: 'Hidden end', protocol: 'http', url: tail, groups: [], enabled: false } });
+    const hidden = (await list()).cameras.find((x) => x.id === second.id);
+    assert.deepEqual([hidden.url, hidden.secretEnd], [`${new URL(own.url).origin}/`, true]);
+    assert.equal((await post('api/sources/save', { version: (await list()).version, camera: { ...hidden, name: 'Hidden still' } })).status, 200);
+    assert.equal((await list()).cameras.find((x) => x.id === second.id).secretEnd, true);
+
+    const text = `name,address,user,password\nFrom a file,${new URL(own.url).origin}/other.ts,viewer7,${password}`;
+    const preview = await post('api/sources/import', { text, version: (await list()).version });
+    assert.deepEqual([preview.lines[0].issues, preview.lines[0].user], [[], 'viewer7']);
+    assert.equal((await post('api/sources/import', { text, version: preview.version, add: true })).status, 200);
+    assert.equal((await list()).cameras.find((x) => x.name === 'From a file').hasPassword, true);
+
+    const { changes } = await c.admin.get('api/sources/history');
+    assert.ok(changes.some((x) => x.changes[0].fields.length === 1 && x.changes[0].fields[0].field === 'password'), 'the history says that the password changed');
+    answers.push(changes, await c.admin.get('api/audit'), await c.admin.get(`api/sources/details?id=${id}`), await c.admin.get('api/diagnostics'), await c.app.health());
+    for (const name of (await c.admin.get('api/diagnostics')).logs) answers.push(await c.admin.get(`api/diagnostics/log?name=${name}`));
+    const report = await (await fetch(`${c.app.url}api/diagnostics/report`, { headers: { cookie: await signIn(c.app.url, ADMIN) } })).text();
+    assert.ok(!report.includes('viewer7'));
+    answers.push(report);
+    const places = { answers: JSON.stringify(answers) };
+    const client = new MongoClient(c.uri);
+    cleanup(t, () => client.close());
+    for (const { name } of await client.db().listCollections().toArray()) places[`collection ${name}`] = JSON.stringify(await client.db().collection(name).find().toArray());
+    for (const f of readdirSync(c.dir, { recursive: true, withFileTypes: true })) {
+      const file = path.join(f.parentPath, f.name);
+      if (f.isFile() && !f.name.endsWith('.ts') && !file.includes('mongo')) places[file] = readFileSync(file, 'utf8');
+    }
+    assert.ok(Object.keys(places).some((x) => x.endsWith('secrets.json')) && Object.keys(places).some((x) => x.includes('archivon-source-')));
+    for (const [where, content] of Object.entries(places)) for (const f of [...forms, JSON.stringify(password).slice(1, -1)]) assert.ok(!content.includes(f), `${where} contains ${f}`);
+
+    // After removing the camera its password is gone, and an old list brings back only the camera.
+    const now = await list();
+    assert.equal((await post('api/sources/remove', { id, version: now.version })).status, 200);
+    const back = (await c.admin.get('api/sources/history')).changes[1];
+    assert.equal((await post('api/sources/bring-back', { id: back.id, version: (await list()).version })).status, 200);
+    assert.equal((await mine()).hasPassword, false);
+    await waitFor('the camera to say so', async () => (await c.app.health()).recording.cameras.find((x) => x.id === id)?.cause === 'password-missing', 20_000);
+    const first = (await c.admin.get('api/sources/history')).changes.at(-1);
+    assert.equal((await post('api/sources/bring-back', { id: first.id, version: (await list()).version })).status, 200);
   });
 
   test('many cameras are imported after a preview', async () => {

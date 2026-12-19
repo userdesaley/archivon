@@ -4,8 +4,10 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { installed, openBrowser } from './browser.mjs';
 import { ADMIN, camera, cleanup, freeUdpPort, makeVideo, send, startArchivon, startDatabase, tempDir, waitFor } from './helpers.js';
+import { rtspCamera, withLogin } from './made-up-cameras.js';
 
 const PAGES = ['overview', 'playback', 'cameras', 'storage', 'users', 'roles', 'audit', 'settings', 'diagnostics'];
+const CAMERA_PASSWORD = 'Pä:ss@w/ord 7%'; // clean-ok: made-up
 const EVIL = '<img src=x onerror="window.hacked=1">';
 
 describe('administration in real browsers', () => {
@@ -19,6 +21,7 @@ describe('administration in real browsers', () => {
     c.cameras = [camera(await freeUdpPort(), { name: 'שער צפוני', groups: ['north'] }), camera(await freeUdpPort(), { name: 'Yard' })];
     for (const x of c.cameras) send(suite, c.video, x);
     const uri = (await startDatabase(suite)).uri('screens');
+    c.rtsp = await rtspCamera(suite, c.video, { user: 'viewer7', password: CAMERA_PASSWORD });
     c.root = path.join(dir, 'recordings');
     c.app = await startArchivon(suite, dir, c.cameras, { database: uri, locations: [{ id: '00000000-0000-4000-8000-0000000000aa', name: 'Main', root: c.root, default: true }] });
     await waitFor('both to record', async () => (await c.app.health())?.recording.cameras.every((x) => x.state === 'healthy'));
@@ -74,6 +77,34 @@ describe('administration in real browsers', () => {
         await b.evaluate("document.querySelector('main summary').click()");
         await shows(EVIL);
         assert.equal(await b.evaluate("window.hacked === undefined && document.querySelectorAll('main img').length === 0"), true);
+      });
+
+      await t.test('a camera with a login: the pasted address is taken apart, and the password is never shown again', async () => {
+        await open('cameras');
+        await b.until('the list', `!!${row('Yard')}`);
+        await press('Add camera');
+        await field('Name', `Login ${tag}`);
+        const paste = (text) => b.evaluate(`(() => { const i = [...document.querySelectorAll('dialog[open] label')].find((x) => x.firstChild.textContent.startsWith('Complete address')).querySelector('input'); i.value = ${q(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+        const values = () => b.evaluate("Object.fromEntries([...document.querySelectorAll('dialog[open] label')].map((l) => [l.firstChild.textContent.trim(), l.querySelector('input, select')?.value]))");
+        await paste(withLogin(c.rtsp.url, 'viewer7', 'wrong/one'));
+        const now = await values();
+        assert.deepEqual([now['Complete address'], now['User name at the camera'], now['Password at the camera'], now.Connection], [c.rtsp.url, 'viewer7', 'wrong/one', 'rtsp']);
+        await press('Try it');
+        await shows('refused the name or password');
+        await field('Password at the camera', CAMERA_PASSWORD);
+        await press('Try it');
+        await shows('The camera sends');
+        await press('Save'); await closed();
+        await b.until('the camera', `${row(`Login ${tag}`)}?.innerText.includes(${q(c.rtsp.url)})`);
+        await press('Change', row(`Login ${tag}`));
+        await shows('Stored. It is never shown.');
+        assert.equal((await values())['Password at the camera'], '');
+        assert.equal(await b.evaluate(`document.documentElement.outerHTML.includes(${q(CAMERA_PASSWORD)})`), false);
+        await paste(c.rtsp.url.replace('127.0.0.1', 'localhost'));
+        await press('Save');
+        await shows('Type the password again');
+        await press('Remove'); await press('Remove'); await closed();
+        await b.until('it to be gone', `!${row(`Login ${tag}`)}`);
       });
 
       await t.test('a storage folder is checked', async () => {

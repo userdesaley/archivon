@@ -39,7 +39,7 @@ for (const [field, values] of Object.entries(WRONG)) {
 }
 
 test('other mistakes are named too', () => {
-  assert.match(mistakes([camera(1, { protocol: 'rtsp' })])[0], /camera 1 .*protocol/);
+  assert.match(mistakes([camera(1, { protocol: 'srt' })])[0], /camera 1 .*protocol/);
   assert.match(mistakes([multicast({ address: '192.0.2.10' })])[0], /address: must be a multicast address/);
   assert.match(mistakes([multicast({ networkCard: 'eth0' })])[0], /networkCard/);
   assert.match(mistakes([camera(1, { ffmpegArgs: '-f null' })])[0], /ffmpegArgs/);

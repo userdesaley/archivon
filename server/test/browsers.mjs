@@ -1,8 +1,11 @@
 // Signs in, searches and plays in real browsers: npm run test:browsers
 // The pictures carry their own time, so the test sees whether the shown time is true.
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { statSync } from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { promisify } from 'node:util';
 import { israel } from '../../ui/src/lib/time.js';
 import { Accounts } from '../src/shared/accounts.js';
 import { parseConfig } from '../src/shared/config.js';
@@ -50,6 +53,12 @@ describe('real browsers', () => {
     await db.ready();
     await db.sources.insertMany([{ _id: gate.id, slug: 'gate', name: gate.name, groups: [] }, ...Array.from({ length: 40 }, (_, i) => ({ _id: `other-${i}`, slug: `o-${i}`, name: `Camera ${i}`, groups: [] }))]);
     await makeHour({ recordings: db.recordings, sourceId: gate.id, slug: 'gate', root, t0: T0 });
+    await db.sources.insertOne({ _id: 'newer', slug: 'newer', name: 'Newer', groups: [] });
+    for (const [i, codec] of ['libx265', 'libx264'].entries()) {
+      const file = path.join(root, `newer-${i}.ts`);
+      await promisify(execFile)('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25', '-t', '20', '-c:v', codec, '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '50', '-f', 'mpegts', file], { windowsHide: true });
+      await db.recordings.insertOne({ origin: `newer/${i}`, sourceId: 'newer', slug: 'newer', state: 'stored', startUtc: new Date(T0 + i * 20_000), endUtc: new Date(T0 + (i + 1) * 20_000), durationMs: 20_000, size: statSync(file).size, enteredAt: new Date(T0), video: { codec: i ? 'h264' : 'hevc', width: 320, height: 180, fps: 25 }, hasAudio: false, locationId: FOLDER, folder: '', relPath: `newer-${i}.ts` });
+    }
     const accounts = new Accounts(db);
     await accounts.addUser({ username: 'admin', password: PASSWORD, role: 'administrator' });
     const port = await freePort();
@@ -87,7 +96,7 @@ describe('real browsers', () => {
 
       await t.test('a camera is found with the keyboard, and the search starts playing', async () => {
         await b.evaluate('document.activeElement.blur()');
-        await b.until('the cameras', "document.querySelectorAll('#camera-list li').length === 41");
+        await b.until('the cameras', "document.querySelectorAll('#camera-list li').length === 42");
         await b.key('/');
         await b.type('Camera 17');
         await b.until('the list', "document.querySelectorAll('#camera-list li').length === 1");
@@ -169,6 +178,20 @@ describe('real browsers', () => {
         await c.listen();
         await waitFor('the picture', async () => { const r = await look(); return r.screen >= 22.4 && r.screen < 24 && Math.abs(r.picture - r.screen) * 60 < 1.5; }, 30_000);
         assert.equal(await b.evaluate("document.querySelectorAll('.span.damaged').length"), 2, 'no good file was called damaged');
+      });
+
+      await t.test('H.265 is played, or the page says that this browser can not. It is never called damaged', async () => {
+        const open = async (from, to) => { await b.go(`${c.url}playback?camera=newer&from=${new Date(T0 + from).toISOString()}&to=${new Date(T0 + to).toISOString()}`); await b.until('the page', "!!document.querySelector('.timeline')"); };
+        await open(0, 20_000);
+        const plays = await b.evaluate("MediaSource.isTypeSupported('video/mp4; codecs=\"hvc1.1.6.L93.B0\"')");
+        if (plays) await b.until('pictures', "document.querySelector('video').currentTime > 1 && document.querySelector('video').videoWidth === 320");
+        else await b.until('the reason', "document.querySelector('.over')?.innerText.includes('H.265')");
+        // Then comes a file that every browser can play.
+        await open(0, 40_000);
+        await b.until('the second file', "document.querySelector('video').currentTime > 0.5");
+        if (!plays) assert.match(await b.evaluate("document.querySelector('.caption bdi.mono').textContent"), /20:00:2\d$/);
+        assert.equal(await b.evaluate("document.querySelectorAll('.span.damaged').length"), 0);
+        t.diagnostic(`${name}: H.265 is ${plays ? 'played' : 'not played'}`);
       });
 
       await t.test('signing out closes everything', async () => {

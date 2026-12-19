@@ -35,13 +35,15 @@ let player = null;
 let timer = null;
 let lastNote = 0;
 
-const segments = computed(() => result.value?.segments.map((s) => (skipped.value.includes(s.id) ? { ...s, kind: 'damaged' } : s)) ?? []);
+/** A good file that this browser can't play must not look like a damaged one. */
+const sorted = (list) => list.map((s) => (s.kind === 'ok' && !Player.plays(s.codec) ? { ...s, kind: 'foreign' } : s));
+const segments = computed(() => sorted(result.value?.segments ?? []).map((s) => (skipped.value.includes(s.id) ? { ...s, kind: 'damaged' } : s)));
+const foreign = computed(() => segments.value.some((s) => s.kind === 'foreign'));
 const playable = computed(() => segments.value.filter((s) => s.kind === 'ok'));
 const file = computed(() => playable.value.find((s) => s.id === current.value) ?? null);
 const gaps = computed(() => playable.value.reduce((n, s, i, a) => n + (i && s.start - a[i - 1].end > 1500 ? 1 : 0), 0));
-const oldCodec = computed(() => playable.value.some((s) => s.codec && s.codec !== 'h264'));
 
-const queryOf = (r) => `camera=${r.camera.id}&from=${r.from}&to=${r.to}&asOf=${r.asOf}`;
+const queryOf = (r) => `camera=${r.camera.id}&from=${r.from}&to=${r.to}&asOf=${r.asOf}${Player.plays('hevc') ? '' : '&without=hevc'}`;
 const ask = (camera, from, to) => get(`api/recordings?camera=${encodeURIComponent(camera)}&from=${from}&to=${to}`);
 function failed(e) { if (!ended(e)) problem.value = t(`error.${e.code}`); }
 
@@ -52,11 +54,12 @@ async function search(camera, from, to, moment = from, play = true) {
   try {
     const r = await ask(camera, from, to);
     result.value = r;
-    const first = nearest(r.segments, moment);
+    const list = sorted(r.segments);
+    const first = nearest(list, moment);
     at.value = first?.at ?? null;
     note({ camera, from: new Date(from).toISOString(), to: new Date(to).toISOString(), ...(moment === from ? {} : { at: new Date(moment).toISOString() }) });
     await nextTick();
-    if (first) player.load(r.segments, queryOf(r), first.at, play); else player.empty();
+    if (first) player.load(list, queryOf(r), first.at, play); else player.empty();
   } catch (e) {
     failed(e);
   }
@@ -82,9 +85,9 @@ async function refresh() {
 }
 /** The player reached the end of what it knew. If something newer was recorded meanwhile, it continues there. */
 function goOn(before) {
-  const last = before.segments.filter((s) => s.kind === 'ok').at(-1);
+  const last = sorted(before.segments).filter((s) => s.kind === 'ok').at(-1);
   const newer = playable.value.find((s) => !last || s.start >= last.end - 500);
-  if (newer) player.load(result.value.segments, queryOf(result.value), newer.start);
+  if (newer) player.load(sorted(result.value.segments), queryOf(result.value), newer.start);
 }
 
 function seek(ms) {
@@ -180,7 +183,7 @@ onBeforeUnmount(() => { player?.close(); clearInterval(timer); document.removeEv
       <div ref="stage" class="stage">
         <video ref="video" playsinline muted preload="auto" @click="player.toggle()"></video>
         <p v-if="result" class="caption"><strong><bdi>{{ result.camera.name }}</bdi></strong><bdi v-if="at !== null" dir="ltr" class="mono">{{ dateText(at, language) }} {{ clock(at) }}</bdi></p>
-        <p v-if="result && !playable.length" class="over">{{ t('player.nothing') }}</p>
+        <p v-if="result && !playable.length" class="over">{{ t(foreign ? 'player.foreign' : 'player.nothing') }}</p>
         <p v-else-if="lost" class="over" role="alert">{{ t('player.lost') }}</p>
         <p v-else-if="state.waiting" class="over">{{ t('player.waiting') }}</p>
       </div>
@@ -225,7 +228,7 @@ onBeforeUnmount(() => { player?.close(); clearInterval(timer); document.removeEv
           <div v-if="segments.some((s) => s.kind === 'damaged')"><dt>{{ t('kind.damaged') }}</dt><dd><bdi class="mono">{{ number(segments.filter((s) => s.kind === 'damaged').length) }}</bdi></dd></div>
           <div v-if="segments.some((s) => s.kind === 'deleted')"><dt>{{ t('kind.deleted') }}</dt><dd><bdi class="mono">{{ number(segments.filter((s) => s.kind === 'deleted').length) }}</bdi></dd></div>
         </dl>
-        <p v-if="oldCodec" class="soft">{{ t('range.codec') }}</p>
+        <p v-if="foreign" class="soft">{{ t('range.foreign') }}</p>
       </section>
     </aside>
   </div>
