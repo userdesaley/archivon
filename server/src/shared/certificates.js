@@ -63,7 +63,9 @@ export function makeCertificate({ authority, names, days = 820, now = Date.now()
   const by = new X509Certificate(authority.cert);
   const issuer = by.subject.replace(/^CN=/, '');
   const cert = sign({
-    subject: names[0], issuer, publicKey, signer: authority.key, days, now,
+    // Without a name in the list, OpenSSL takes the title for one, and an address there would be refused. A text with a
+    // space can't be a name.
+    subject: names.find((n) => !isIPv4(n)) ?? 'Archivon server', issuer, publicKey, signer: authority.key, days, now,
     extensions: [
       extension(OID.subjectId, octets(idOf(publicKey)), false), extension(OID.authorityId, sequence(tlv(0x80, idOf(by.publicKey))), false),
       extension(OID.basic, sequence(), true), extension(OID.keyUsage, tlv(0x03, Buffer.from([7, 0x80])), true), extension(OID.extendedUsage, sequence(oid(OID.serverAuth)), false),

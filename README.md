@@ -226,6 +226,7 @@ This only looks, and writes a report into `reports/` in the data folder. Read it
 | `node test/soak.mjs 30 5 0 old` | The same while 3000 files of an older system are taken over |
 | `node test/soak.mjs 30 5 0 mixed` | The same with cameras of all types, while others have a wrong password or come and go |
 | `node test/soak.mjs 30 5 25 changes` | The same with 25 viewers, while other cameras are added, changed and removed |
+| `HTTPS=1 node test/soak.mjs 30 5 25` | The same with viewers who come over HTTPS |
 | `npm run release` | Makes the ZIP file for a server in `dist/`. The first time it fetches Node.js and WinSW and compares their fingerprints |
 | `npm run lint` | Looks for mistakes in the code |
 | `npm run check-clean` | Looks for passwords, real addresses and other things that must not be published |

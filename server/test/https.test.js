@@ -171,3 +171,17 @@ describe('Archivon over HTTPS', () => {
     assert.equal((await c.ask('health')).status, 200);
   });
 });
+
+test('its own certificate is accepted for names, for addresses, and for both in any order', async (t) => {
+  for (const names of [['127.0.0.1'], ['127.0.0.1', '192.0.2.7'], ['127.0.0.1', 'nvr.example.test'], ['nvr.example.test', '127.0.0.1'], ['nvr.example.test']]) {
+    const files = await ownCertificate(tempDir(t), names);
+    const server = https.createServer({ cert: readFileSync(files.cert), key: readFileSync(files.key) }, (_, res) => res.end('ok')).listen(0, '127.0.0.1');
+    cleanup(t, () => { server.closeAllConnections(); server.close(); });
+    await new Promise((resolve) => { server.once('listening', resolve); });
+    const ca = readFileSync(path.join(path.dirname(files.cert), 'authority.crt'));
+    for (const name of names.filter((n) => n !== '192.0.2.7')) {
+      const status = await new Promise((resolve) => { https.get({ host: '127.0.0.1', port: server.address().port, ca, agent: false, ...(name === '127.0.0.1' ? {} : { servername: name }) }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', (e) => resolve(e.message)); });
+      assert.equal(status, 200, `${name} of ${names}`);
+    }
+  }
+});

@@ -133,6 +133,7 @@ async function view(t0, n) {
       const ms = Date.now() - s;
       watching.files += 1; watching.bytes += length; watching.slowest = Math.max(watching.slowest, ms);
       if (Date.now() > due) watching.late += 1;
+      if (ms > 2000) console.log(`slow: viewer ${n} at ${rate}x waited ${ms} ms, ${((Date.now() - begun) / 1000).toFixed(0)} s after the start`);
     }
   }
   live.abort();
