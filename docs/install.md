@@ -6,6 +6,8 @@
 2. Choose the language, the folder for recordings, and who may open Archivon, and make the administrator account.
 3. Click "Install". Archivon then opens in the browser, at `http://127.0.0.1:8480/`.
 
+A small icon near the clock shows whether it runs: blue is good, grey is stopped. Windows may keep it behind the small arrow; drag it out if you want to see it always. Hiding the icon doesn't stop the recording.
+
 Nothing else has to be installed. FFmpeg is included. MongoDB, the database, is downloaded from its makers during the installation, about 30 MB.
 
 **You need** 64-bit Windows, administrator rights, 5 GB for Archivon, and a disk for the recordings. Windows 11 and Windows Server 2022 are what MongoDB names for this version. On other computers the installer tries the database first, and says so when it doesn't run.

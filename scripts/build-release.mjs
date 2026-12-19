@@ -72,7 +72,7 @@ export async function buildRelease({ out = path.join(root, 'dist'), version = nu
   cpSync(path.join(root, 'LICENSE'), path.join(app, 'LICENSE'));
   writeFileSync(path.join(app, 'THIRD-PARTY-NOTICES.txt'), notices(app));
   cpSync(path.join(app, 'THIRD-PARTY-NOTICES.txt'), path.join(app, 'server', 'public', 'licences.txt'));   // for the page "About"
-  for (const [from, to] of [['packaging/install.ps1', 'install.ps1'], ['LICENSE', 'LICENSE.txt'], ['docs/install.md', 'INSTALL.md'], ['docs/operate.md', 'OPERATE.md']]) if (existsSync(path.join(root, from))) cpSync(path.join(root, from), path.join(folder, to));
+  for (const [from, to] of [['packaging/install.ps1', 'install.ps1'], ['LICENSE', 'LICENSE.txt'], ['TERMS.md', 'TERMS.md'], ['docs/install.md', 'INSTALL.md'], ['docs/operate.md', 'OPERATE.md']]) if (existsSync(path.join(root, from))) cpSync(path.join(root, from), path.join(folder, to));
   // The installer compares every file with this list.
   writeFileSync(path.join(app, 'manifest.json'), `${JSON.stringify({ version: pack.version, node: NODE_VERSION, files: Object.fromEntries(filesIn(app).map((f) => [f, sha(path.join(app, f))])) }, null, 1)}\n`);
   const result = { folder, version: pack.version, zip: null };
@@ -86,10 +86,19 @@ export async function buildRelease({ out = path.join(root, 'dist'), version = nu
   return result;
 }
 
+/** The icon near the clock, made with the compiler that is part of Windows. */
+export function buildTray(out) {
+  const file = path.join(out, 'ArchivonTray.exe');
+  const ico = path.join(root, 'brand', 'logo.ico');
+  const r = spawnSync(path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), ['/nologo', '/target:winexe', '/optimize+', '/codepage:65001', `/win32icon:${ico}`, `/resource:${ico},logo.ico`, `/out:${file}`, '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.ServiceProcess.dll', path.join(root, 'packaging', 'tray', 'Tray.cs')], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(r.stdout + r.stderr);
+  return file;
+}
+
 /** The one file for everybody: the same package in a Setup window. `define` is only for tests. */
 export function buildSetup({ folder, version, out, define = [] }) {
   const name = `Archivon-Setup-${version}`;
-  const r = spawnSync(path.join(vendor, 'innosetup', 'ISCC.exe'), ['/Qp', `/DVersion=${version}`, `/DPackage=${folder}`, `/O${out}`, `/F${name}`, ...define.map((d) => `/D${d}`), path.join(root, 'packaging', 'setup.iss')], { encoding: 'utf8' });
+  const r = spawnSync(path.join(vendor, 'innosetup', 'ISCC.exe'), ['/Qp', `/DTray=${buildTray(out)}`, `/DVersion=${version}`, `/DPackage=${folder}`, `/O${out}`, `/F${name}`, ...define.map((d) => `/D${d}`), path.join(root, 'packaging', 'setup.iss')], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(r.stdout + r.stderr);
   const file = path.join(out, `${name}.exe`);
   writeFileSync(`${file}.sha256`, `${sha(file)}  ${name}.exe\n`);

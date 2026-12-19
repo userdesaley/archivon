@@ -91,6 +91,8 @@ function show(a) {
   Firewall            ${a.firewall ? `port ${a.network.port}, only from ${a.firewall.join(', ')}` : 'is not changed'}
   Time on this computer: ${new Date().toLocaleString('sv-SE')} (${Intl.DateTimeFormat().resolvedOptions().timeZone}). It must be right, because recordings are named by it.
 
+You use Archivon at your own risk, without any warranty. By installing it you accept TERMS.md.
+
 Nothing else is touched: no other service, no other database, no web server.`);
 }
 

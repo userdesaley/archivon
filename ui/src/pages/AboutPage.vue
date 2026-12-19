@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, ref } from 'vue';
-import { linkTo, t } from '../lib/store.js';
+import { linkTo, logoVersion, t } from '../lib/store.js';
 
 // The complete list comes with the package. The development start has none.
 const list = `${linkTo('')}licences.txt`;
@@ -11,7 +11,9 @@ onMounted(async () => { try { there.value = (await fetch(list, { method: 'HEAD' 
 <template>
   <h1>{{ t('page.about') }}</h1>
   <section class="card pad">
+    <img :src="`${linkTo('')}logo?v=${logoVersion}`" alt="" width="72" height="72">
     <p>{{ t('about.archivon') }}</p>
+    <p><strong>{{ t('about.risk') }}</strong></p>
     <h2>FFmpeg</h2>
     <p>{{ t('about.ffmpeg') }} <a href="https://ffmpeg.org" target="_blank" rel="noopener noreferrer" dir="ltr">ffmpeg.org</a></p>
     <h2>MongoDB</h2>

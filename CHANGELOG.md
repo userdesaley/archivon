@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0-rc.1
+## 1.0.0-rc.2
 
 - Project structure, licence, and a check that keeps private data out of commits.
 - A supervisor that starts the recorder, the indexer and the web server as separate programs, restarts the ones that fail or freeze, and stops them in order.
@@ -28,6 +28,8 @@
 - HTTPS for other computers, with a certificate of the organisation or one that Archivon makes and renews. New certificates are used without a restart.
 - A database of its own with a password, started first and stopped last.
 - One Setup file in Hebrew and English that installs everything, updates, and removes. FFmpeg is included, and MongoDB is fetched and checked by the installer.
+- An icon near the clock that shows whether Archivon runs, and opens it.
+- Terms of use: everybody uses Archivon at their own risk.
 - A page with the licences of the software that Archivon uses.
 - A backup every night, checked after it is written, and a command that restores it.
 - A package for servers with an installer that looks first, asks, and takes its steps back when one fails. Updates return to the old version by themselves when the new one doesn't run well.

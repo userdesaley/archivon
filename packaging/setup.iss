@@ -25,6 +25,10 @@ SolidCompression=yes
 #endif
 LZMAUseSeparateProcess=yes
 WizardStyle=modern
+SetupIconFile=..\brand\logo.ico
+WizardImageFile=setup-side.png
+WizardSmallImageFile=..\brand\logo-256.png
+UninstallDisplayIcon={app}\{code:TrayExe}
 ShowLanguageDialog=yes
 UsePreviousLanguage=no
 UsePreviousAppDir=no
@@ -34,16 +38,23 @@ DisableProgramGroupPage=yes
 CloseApplications=no
 
 [Languages]
-Name: "he"; MessagesFile: "compiler:Languages\Hebrew.isl"
-Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "he"; MessagesFile: "compiler:Languages\Hebrew.isl"; LicenseFile: "terms\terms.he.txt"
+Name: "en"; MessagesFile: "compiler:Default.isl"; LicenseFile: "terms\terms.en.txt"
 
 [Files]
 Source: "{#Package}\*"; DestDir: "{app}\package"; Flags: dontcopy recursesubdirs createallsubdirs
 
+Source: "{#Tray}"; DestDir: "{app}"; DestName: "{code:TrayExe}"; Flags: ignoreversion
+
+[Registry]
+; The icon near the clock, for everybody who signs in to this computer.
+Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{code:AppId}"; ValueData: """{app}\{code:TrayExe}"" {code:TrayArgs}"; Flags: uninsdeletevalue
+
 [Icons]
-Name: "{autoprograms}\{code:Title}"; Filename: "{code:Url}"; IconFilename: "{sys}\imageres.dll"; IconIndex: 18
+Name: "{autoprograms}\{code:Title}"; Filename: "{code:Url}"; IconFilename: "{app}\{code:TrayExe}"
 
 [Run]
+Filename: "{app}\{code:TrayExe}"; Parameters: "{code:TrayArgs}"; Flags: nowait runasoriginaluser
 Filename: "{code:Url}"; Description: "{cm:OpenIt}"; Flags: postinstall shellexec nowait skipifsilent
 
 [UninstallDelete]
@@ -144,6 +155,21 @@ function Title(P: String): String; begin if IsTest then Result := 'Archivon (tes
 function ProgramDir(P: String): String; begin Result := ExpandConstant('{autopf}\') + Name; end;
 function DataDir: String; begin Result := ExpandConstant('{commonappdata}\') + Name; end;
 function Url(P: String): String; begin Result := Address; end;
+
+function TrayExe(P: String): String; begin if IsTest then Result := 'ArchivonTray-test.exe' else Result := 'ArchivonTray.exe'; end;
+function TrayArgs(P: String): String; begin Result := Address + ' ' + Lowercase(Name) + ' ' + ActiveLanguage; end;
+
+{ The icon of an earlier version holds its own file. }
+procedure StopTray;
+var Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM ' + TrayExe(''), '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then StopTray;
+end;
 
 function IsUpdate: Boolean; begin Result := FileExists(ProgramDir('') + '\installed.json'); end;
 function IsAgain: Boolean; begin Result := not IsUpdate and FileExists(DataDir + '\app.json'); end;
@@ -309,6 +335,7 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var Copied, Answers, More, Text: String; Code: Integer; Data: Boolean;
 begin
+  if CurUninstallStep = usUninstall then StopTray;
   if (CurUninstallStep <> usUninstall) or not FileExists(ProgramDir('') + '\installed.json') then Exit;
   Data := not UninstallSilent and (MsgBox(CustomMessage('RemoveData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES);
   { A program can't delete itself, so a copy of it does the work. }
