@@ -1,5 +1,5 @@
 // Tries the installer on a real Windows: service, rights, crash, update, way back, and removal.
-// It needs administrator rights, so a person starts it: node test/on-windows.mjs [restart | after-restart]
+// It needs administrator rights, so a person starts it: node test/on-windows.mjs [restart | after-restart | clean]
 // Everything has names, folders and ports of its own ("archivon-test") and is removed at the end.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -16,12 +16,12 @@ import { Accounts } from '../src/shared/accounts.js';
 import { Database } from '../src/shared/database.js';
 import { ownUri } from '../src/shared/own-database.js';
 import { Setup } from '../src/tools/setup/setup-work.js';
-import { Windows } from '../src/tools/setup/windows.js';
+import { serviceSid, Windows } from '../src/tools/setup/windows.js';
 import { TestWindows } from './pretend-windows.js';
 import { ADMIN, camera, freeUdpPort, makeVideo, send, signIn, tempDir, waitFor } from './helpers.js';
 
 const mode = process.argv[2] ?? 'all';
-if (!['all', 'restart', 'after-restart'].includes(mode)) { console.error('Use: node test/on-windows.mjs [restart | after-restart]'); process.exit(2); }
+if (!['all', 'restart', 'after-restart', 'clean'].includes(mode)) { console.error('Use: node test/on-windows.mjs [restart | after-restart | clean]'); process.exit(2); }
 const run = promisify(execFile);
 const NAME = 'archivon-test';
 // REHEARSAL=1 tries this script itself: without a service, without rights, and in a temporary folder.
@@ -54,7 +54,7 @@ async function snapshot() {
     Get-LocalUser | ForEach-Object { "user: $($_.Name) $($_.Enabled)" }
     Get-LocalGroup | ForEach-Object { $g = $_; "group: $($g.Name)" }
     Get-CimInstance Win32_UserProfile | ForEach-Object { "profile: $($_.SID)" }
-    foreach ($d in $env:ProgramFiles, $env:ProgramData, "$env:SystemDrive\\Users") { Get-ChildItem -Force $d | ForEach-Object { "folder: $($_.FullName)" } }
+    foreach ($d in $env:ProgramFiles, $env:ProgramData, "$env:SystemDrive\\Users", "$env:SystemRoot\\ServiceProfiles") { Get-ChildItem -Force $d -ErrorAction SilentlyContinue | ForEach-Object { "folder: $($_.FullName)" } }
     Get-ChildItem HKLM:\\SYSTEM\\CurrentControlSet\\Services\\EventLog\\Application | ForEach-Object { "event source: $($_.PSChildName)" }`;
   const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, maxBuffer: 1 << 26 });
   return new Set(stdout.split(/\r?\n/).filter(Boolean));
@@ -100,7 +100,7 @@ async function removeAll(before) {
     const now = await snapshot();
     const more = [...now].filter((x) => !before.has(x));
     const less = [...before].filter((x) => !now.has(x));
-    const ours = more.filter((x) => /archivon/i.test(x));
+    const ours = more.filter((x) => /archivon/i.test(x) || x.includes(serviceSid(NAME)));
     assert.deepEqual(ours, []);
     return more.length || less.length ? `other programs changed something meanwhile: ${[...more.map((x) => `+ ${x}`), ...less.map((x) => `- ${x}`)].join('; ')}` : 'nothing was left or changed';
   });
@@ -129,6 +129,16 @@ async function addCamera() {
 }
 
 if (!await windows.isAdministrator()) { console.error('Please open PowerShell with "Run as administrator" and start this again.'); process.exit(1); }
+if (mode === 'clean') {
+  // Only what Windows noted about a test service that is gone already.
+  if (await windows.serviceState(NAME) !== null) { console.error(`The service ${NAME} still exists. Use "after-restart" instead.`); process.exit(1); }
+  let code = 0;
+  for (const [what, job] of [['the entry in the event log list', () => windows.deleteEventSource(NAME)], ['the empty profile', () => windows.deleteProfile(NAME)]]) {
+    try { await job(); console.log(`  gone    ${what}`); } catch (e) { code = 1; console.log(`  STAYS   ${what}: ${e.message.split('\n')[0]}`); }
+  }
+  console.log(code ? 'Something stays. Restart Windows when it suits you, and run this once more.' : 'Everything is gone.');
+  process.exit(code);
+}
 const k = createInterface({ input: process.stdin, output: process.stdout });
 let firewall = null;
 if (mode !== 'after-restart') {

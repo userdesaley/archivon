@@ -192,7 +192,7 @@ export class Setup {
       await step('Making the Windows service …', async () => {
         await copyFile(path.join(a.program, 'versions', version, 'service', 'winsw.exe'), wrapper);
         await w.createService(a.name, wrapper);
-      }, async () => { if (await w.serviceState(a.name) !== null) { await w.stopService(a.name); await w.deleteService(a.name); await w.deleteProfile(a.name); } });
+      }, async () => { if (await w.serviceState(a.name) !== null) { await w.stopService(a.name); await w.deleteService(a.name); await this.#forget(a.name); } });
       await step('Setting the rights …', async () => {
         await w.protect(a.data, a.name);
         // A folder that somebody uses already keeps its rights, and the service is added.
@@ -335,6 +335,12 @@ export class Setup {
     }
   }
 
+  /** What Windows itself noted about the service. It does no harm, so it never makes an uninstallation fail. */
+  async #forget(name) {
+    await this.#windows.deleteEventSource(name).catch((e) => this.#say(`An entry in the list of the event log stays: ${e.message}`));
+    await this.#windows.deleteProfile(name).catch(() => this.#say(`Windows still holds the empty profile of the service ${name}. After a restart it can be removed in the advanced system settings, under "User Profiles".`));
+  }
+
   async #goBack(program, installed, version) {
     await this.#windows.stopService(installed.name);
     await this.#point(program, installed, version);
@@ -357,7 +363,7 @@ export class Setup {
       await this.#windows.deleteService(i.name);
     }
     if (i.firewall) await this.#windows.closeFirewall(i.name);
-    await this.#windows.deleteProfile(i.name).catch((e) => this.#say(`The empty profile folder of the service could not be removed: ${e.message}`));
+    await this.#forget(i.name);
     const stays = [];
     if (alsoData) {
       this.#say('Removing settings, database and logs …');

@@ -18,6 +18,7 @@ export class TestWindows extends Windows {
   async serviceState(name) { const s = this.services.get(name); return s ? (s.child ? 'running' : 'stopped') : null; }
   async createService(name, wrapper) { this.services.set(name, { wrapper, child: null }); this.#do('create', name); }
   async deleteService(name) { this.#do('delete', name); this.services.delete(name); }
+  async deleteEventSource(name) { this.#do('event source', name); }
   async deleteProfile(name) { this.#do('profile', name); }
   async protect(folder, name) { this.#do('protect', folder, name); }
   async allow(folder, name) { this.#do('allow', folder, name); }

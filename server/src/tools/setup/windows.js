@@ -70,9 +70,24 @@ export class Windows {
   }
 
   async deleteService(name) { await this.#run(exe('sc.exe'), ['delete', name]); }
-  /** Windows makes a profile folder for the account of a service. It is found by the number of the account, never by a name. */
-  async deleteProfile(name) {
-    await this.#powershell('Get-CimInstance Win32_UserProfile -Filter "SID=\'$env:A_SID\'" | Remove-CimInstance', { A_SID: serviceSid(name) });
+  /** WinSW writes into the event log of Windows, which then keeps an entry with the name of the service. */
+  async deleteEventSource(name) {
+    await this.#powershell(`$k = 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\EventLog\\Application\\' + $env:A_NAME
+      if ((Test-Path -LiteralPath $k) -and (Get-ItemProperty -LiteralPath $k).EventMessageFile -like '*\\EventLogMessages.dll') { Remove-Item -LiteralPath $k }`, { A_NAME: name });
+  }
+
+  /**
+   * Windows makes a profile for the account of a service, in its folder ServiceProfiles. It is found by the number of the
+   * account, never by a name. Windows can hold it for a while after the service has ended, sometimes until a restart.
+   */
+  async deleteProfile(name, limitMs = 30_000) {
+    for (const end = Date.now() + limitMs; ;) {
+      try {
+        await this.#powershell('Get-CimInstance Win32_UserProfile -Filter "SID=\'$env:A_SID\'" | Remove-CimInstance', { A_SID: serviceSid(name) });
+        return;
+      } catch (e) { if (Date.now() > end) throw e; }
+      await new Promise((resolve) => { setTimeout(resolve, 2_000); });
+    }
   }
 
   async startService(name) { await this.#run(exe('sc.exe'), ['start', name]); }
