@@ -8,6 +8,7 @@ const reports = {};                                              // the last rep
 let server;
 let db = null;
 let accounts = null;
+let alerts = null;
 
 runWorker({
   name: 'web',
@@ -29,6 +30,8 @@ runWorker({
       if (e.code === 'EADDRINUSE') console.error(`web: port ${port} is used by another program`);
       throw e;
     }
+    ({ alerts } = app);
+    await alerts.start();
     log.info({ host, port }, 'listening');
   },
   async stop() {
@@ -36,6 +39,7 @@ runWorker({
     const closed = new Promise((resolve) => { server.close(resolve); });
     server.closeAllConnections();
     await closed;
+    await alerts?.stop();
     await db?.close();
   },
 });

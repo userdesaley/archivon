@@ -1,12 +1,13 @@
 // Uses the administration screens in real browsers, with a running Archivon: npm run test:browsers
 import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { installed, openBrowser } from './browser.mjs';
 import { ADMIN, camera, cleanup, freeUdpPort, makeVideo, send, startArchivon, startDatabase, tempDir, waitFor } from './helpers.js';
 import { rtspCamera, withLogin } from './made-up-cameras.js';
 
-const PAGES = ['overview', 'playback', 'cameras', 'storage', 'users', 'roles', 'audit', 'settings', 'diagnostics'];
+const PAGES = ['overview', 'playback', 'alerts', 'cameras', 'storage', 'users', 'roles', 'audit', 'settings', 'diagnostics'];
 const CAMERA_PASSWORD = 'Pä:ss@w/ord 7%'; // clean-ok: made-up
 const EVIL = '<img src=x onerror="window.hacked=1">';
 
@@ -23,6 +24,14 @@ describe('administration in real browsers', () => {
     const uri = (await startDatabase(suite)).uri('screens');
     c.rtsp = await rtspCamera(suite, c.video, { user: 'viewer7', password: CAMERA_PASSWORD });
     c.root = path.join(dir, 'recordings');
+    // Two alerts from earlier, so that nobody has to wait for one: the first has ended, the second is about fifty cameras.
+    const now = Date.now();
+    const none = { endedAt: null, checkedAt: null, checkedBy: null };
+    const about = (list, since, endedAt) => list.map(([id, name]) => ({ id, name, groups: [], detail: null, since, ...none, endedAt }));
+    const earlier = [about([['x', EVIL]], now - 7_200_000, now - 3_600_000), about(Array.from({ length: 50 }, (_, i) => [`y${i}`, `Far ${i}`]), now - 600_000, now - 300_000)]
+      .map((cameras, i) => ({ id: `earlier-${i}`, rule: 'camera-offline', level: 'urgent', key: null, name: null, detail: null, since: cameras[0].since, startedAt: cameras[0].since, ...none, endedAt: cameras[0].endedAt, times: 1, cameras }));
+    mkdirSync(path.join(dir, 'state'), { recursive: true });
+    writeFileSync(path.join(dir, 'state', 'alerts.json'), JSON.stringify({ alerts: earlier, pauses: [], dirty: earlier.map((a) => a.id), restarts: {} }));
     c.app = await startArchivon(suite, dir, c.cameras, { database: uri, locations: [{ id: '00000000-0000-4000-8000-0000000000aa', name: 'Main', root: c.root, default: true }] });
     await waitFor('both to record', async () => (await c.app.health())?.recording.cameras.every((x) => x.state === 'healthy'));
   });
@@ -118,6 +127,36 @@ describe('administration in real browsers', () => {
         await shows('files compared');
       });
 
+      await t.test('alerts are counted in the menu, checked off, found again, and paused', async () => {
+        await open('alerts');
+        const count = "Number(document.querySelector('#menu .count')?.textContent ?? 0)";
+        const boxes = (n) => `[...document.querySelectorAll('section')].find((x) => x.querySelector('h2').textContent === '${n}')?.querySelectorAll('.alert .box input')`;
+        await b.until('two alerts', `${boxes('Open or not checked yet')}?.length === 2 && ${count} === 2`);
+        assert.equal(await b.evaluate("window.hacked === undefined && document.querySelectorAll('main img').length === 0"), true);
+        await shows('50 cameras, 0 still in trouble');
+        await b.evaluate(`${boxes('Open or not checked yet')}[1].click()`);
+        await b.until('one left', `${boxes('Open or not checked yet')}.length === 1 && ${count} === 1`);
+        await shows('Checked by admin');
+        // Taken back in the list of all alerts
+        await b.evaluate(`[...${boxes('All alerts')}].find((x) => x.checked).click()`);
+        await b.until('two again', `${boxes('Open or not checked yet')}.length === 2 && ${count} === 2`);
+        await press('Check all');
+        await shows('No alerts.');
+        await b.until('no number', `${count} === 0`);
+        await press('Pause alerts');
+        await b.until('the window', "document.querySelector('dialog[open] select') !== null");
+        await b.evaluate("(() => { const s = document.querySelector('dialog[open] select'); s.value = [...s.options].find((o) => o.text === 'Yard').value; s.dispatchEvent(new Event('change', { bubbles: true })); })()");
+        await press('Pause alerts'); await closed();
+        await shows('Alerts are paused for the camera Yard.');
+        await press('End the pause');
+        await b.until('the pause to end', "!document.querySelector('main').innerText.includes('Alerts are paused for')");
+        await b.evaluate("[...document.querySelectorAll('main summary')].find((x) => x.textContent.includes('When alerts start')).click()");
+        await b.evaluate("(() => { const r = document.querySelector('.rule'); const i = r.querySelector('input[type=number]'); i.value = '7'; i.dispatchEvent(new Event('input', { bubbles: true })); document.querySelectorAll('.rule')[4].querySelector('input').click(); document.querySelector('.history form').requestSubmit(); })()");
+        await shows('The rules were saved');
+        await b.evaluate("[...document.querySelectorAll('main summary')].at(-1).click()");
+        await shows('Recording is paused, the disk is nearly full: — → No');
+      });
+
       await t.test('a role and a user are made, changed, and the last administrator stays', async () => {
         await open('roles');
         await shows('Watch recordings');
@@ -183,7 +222,7 @@ describe('administration in real browsers', () => {
             for (const p of [...PAGES, `camera?id=${c.cameras[0].id}`]) {
               await open(p);
               await new Promise((resolve) => { setTimeout(resolve, 400); });
-              const r = await b.evaluate("({ over: document.documentElement.scrollWidth - document.documentElement.clientWidth, dir: document.documentElement.dir, raw: document.body.innerText.match(/\\b(?:page|field|error|audit|detail|folder|camera|cause|look|state|part|event|setting|wrong|permission|role|unit)\\.[a-zA-Z-]+\\b/g) })");
+              const r = await b.evaluate("({ over: document.documentElement.scrollWidth - document.documentElement.clientWidth, dir: document.documentElement.dir, raw: document.body.innerText.match(/\\b(?:page|field|error|audit|detail|folder|camera|cause|look|state|part|event|setting|wrong|permission|role|unit|alert|alerts|rules|pause)\\.[a-zA-Z-]+\\b/g) })");
               assert.deepEqual(r, { over: 0, dir: language === 'he' ? 'rtl' : 'ltr', raw: null }, `${p} ${language} ${width}`);
             }
           }

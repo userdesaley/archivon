@@ -1,16 +1,20 @@
 <script setup>
-import { computed, onMounted, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { CirclePlay } from '@lucide/vue';
 import { shownAddress } from '../../../server/src/shared/camera-address.js';
+import { get } from '../lib/api.js';
 import { LOOK_OF_CAMERA } from '../lib/looks.js';
 import { polled } from '../lib/polled.js';
-import { ago, bytes, go, linkTo, may, number, place, t, when } from '../lib/store.js';
+import { ago, bytes, ended, go, linkTo, may, number, place, t, when } from '../lib/store.js';
+import AlertRow from '../parts/AlertRow.vue';
 import PhraseText from '../parts/PhraseText.vue';
 import StateMark from '../parts/StateMark.vue';
 
 const { data, lost, load } = polled(() => `api/sources/details?id=${encodeURIComponent(place.query.id ?? '')}`);
-onMounted(load);
-watch(() => place.query.id, (id) => { if (place.page === 'camera' && id) { data.value = null; load(); } });
+const alerts = ref(null);
+async function findAlerts() { if (may('alerts.view')) try { alerts.value = (await get(`api/alerts/earlier?camera=${encodeURIComponent(place.query.id ?? '')}`)).alerts; } catch (e) { ended(e); } }
+onMounted(() => { load(); findAlerts(); });
+watch(() => place.query.id, (id) => { if (place.page === 'camera' && id) { data.value = null; alerts.value = null; load(); findAlerts(); } });
 
 const status = computed(() => (lost.value ? null : data.value?.status));
 const minutes = computed(() => data.value?.past?.minutes ?? []);
@@ -69,6 +73,10 @@ const clock = (at) => when(at).slice(-8, -3);
         <svg class="rate" viewBox="0 0 600 90" preserveAspectRatio="none" aria-hidden="true"><g v-for="(m, i) in minutes" :key="m.at"><title>{{ `${clock(m.at)} ${unit(m.mbps, 1, 'Mbps')}` }}</title><rect :x="((61 - minutes.length + i) * 600) / 61 + 1" width="7.8" :y="m.mbps === null ? 0 : 90 - (m.mbps / highest) * 86" :height="m.mbps === null ? 90 : Math.max(1, (m.mbps / highest) * 86)" :class="m.mbps === null ? 'none' : 'some'" /></g></svg>
         <p class="row between soft" dir="ltr"><bdi class="mono">{{ clock(minutes.at(-1).at - 3_600_000) }}</bdi><bdi class="mono">{{ clock(minutes.at(-1).at) }}</bdi></p>
       </template></section>
+
+    <section v-if="may('alerts.view')" aria-labelledby="d-alerts"><h2 id="d-alerts">{{ t('details.alerts') }}</h2>
+      <p v-if="alerts && !alerts.length" class="soft">{{ t('details.alertsNone') }}</p>
+      <ul v-else-if="alerts" class="card alerts"><AlertRow v-for="a in alerts.slice(0, 5)" :key="a.id" :alert="a" /></ul></section>
 
     <section class="card pad" aria-labelledby="d-events"><h2 id="d-events">{{ t('details.events') }}</h2>
       <p v-if="!data.past" class="soft">{{ t('error.no-answer') }}</p>

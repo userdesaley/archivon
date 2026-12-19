@@ -193,6 +193,11 @@ const seconds = (Date.now() - at) / 1000;
 watching.stop = true;
 changes.stop = true;
 await changer;
+if (mixed) {
+  const cookie = await signIn(`http://127.0.0.1:${port}/`, ADMIN);
+  const { alerts } = await (await fetch(`http://127.0.0.1:${port}/api/alerts`, { headers: { cookie } })).json();
+  console.log(`alerts: ${alerts.map((a) => `${a.rule} (${a.cameras?.map((c) => `${c.name}: ${c.detail}`).join(', ') ?? a.name ?? ''})`).join('; ') || 'none'}`);
+}
 if (mixed) console.log(`${changes.done} times a camera went away and came back; the others say: ${(await health())?.recording.cameras.filter((c) => !own.has(c.id)).map((c) => c.cause ?? c.state).join(', ')}`);
 if (changing) console.log(`${changes.done} changes to other cameras, errors: ${changes.errors.join(', ') || 'none'}`);
 await Promise.all(people);

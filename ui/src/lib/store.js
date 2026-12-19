@@ -59,6 +59,13 @@ watchEffect(() => {
 export const session = reactive({ user: null, ready: false, problem: null });
 export const may = (permission) => session.user?.permissions.includes(permission) ?? false;
 
+/** How many alerts nobody has checked off yet. It is shown in the menu on every page. */
+export const unchecked = ref(0);
+export async function countAlerts() {
+  if (!may('alerts.view')) { unchecked.value = 0; return; }
+  try { unchecked.value = (await get('api/alerts/count')).unchecked; } catch (e) { ended(e); }
+}
+
 export async function findSession() {
   session.problem = null;
   try {

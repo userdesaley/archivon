@@ -396,7 +396,12 @@ describe('cameras and storage folders on the screen', () => {
     assert.equal((await c.admin.post('api/locations/confirm-missing', { id: FOLDER, token: 'x' })).error, 'numbers-changed');
     assert.equal((await c.admin.post('api/locations/save', { version: list.version, folder: { id: FOLDER, name: 'Main', root: c.root, default: true } })).status, 200);
     list = await c.admin.get('api/locations');
-    assert.deepEqual(await c.admin.get(`api/locations/contents?id=${added.id}`), { status: 200, files: 0, cameras: 0 });
+    // A minute may have ended while this folder was the default one. Then a real recording is in it, too.
+    const inside = async () => { const r = await c.admin.get(`api/locations/contents?id=${added.id}`); assert.deepEqual([r.status, r.cameras], [200, 0]); return r.files; };
+    const files = await inside();
+    assert.equal(files, await c.db.recordings.countDocuments({ locationId: added.id, state: 'stored' }));
+    await c.db.recordings.insertOne({ origin: 'made-up/inside', sourceId: c.first[0].id, slug: c.first[0].slug, state: 'stored', startUtc: new Date(0), endUtc: new Date(60_000), size: 1, locationId: added.id, relPath: 'inside.ts', folder: '' });
+    assert.ok(await inside() > files);
     assert.equal((await c.admin.post('api/locations/remove', { id: added.id, version: list.version })).status, 200);
     assert.ok(existsSync(second), 'the folder itself stays');
     assert.equal((await c.limited.post('api/locations/check', { root: second })).status, 403);

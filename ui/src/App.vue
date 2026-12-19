@@ -1,6 +1,7 @@
 <script setup>
-import { computed, onMounted, ref, watchEffect } from 'vue';
-import { Cctv, CirclePlay, HardDrive, KeyRound, Languages, LayoutDashboard, LogOut, Menu, Moon, ScrollText, Settings, ShieldCheck, Stethoscope, Sun, Users } from '@lucide/vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
+import { Bell, Cctv, CirclePlay, HardDrive, KeyRound, Languages, LayoutDashboard, LogOut, Menu, Moon, ScrollText, Settings, ShieldCheck, Stethoscope, Sun, Users } from '@lucide/vue';
+import AlertsPage from './pages/AlertsPage.vue';
 import AuditPage from './pages/AuditPage.vue';
 import CameraPage from './pages/CameraPage.vue';
 import CamerasPage from './pages/CamerasPage.vue';
@@ -13,11 +14,12 @@ import SettingsPage from './pages/SettingsPage.vue';
 import StoragePage from './pages/StoragePage.vue';
 import UsersPage from './pages/UsersPage.vue';
 import PasswordDialog from './parts/PasswordDialog.vue';
-import { findSession, go, language, linkTo, logoVersion, may, message, place, productName, session, signOut, switchLanguage, switchTheme, t, theme } from './lib/store.js';
+import { countAlerts, findSession, go, language, linkTo, logoVersion, may, message, number, place, productName, session, signOut, switchLanguage, switchTheme, t, theme, unchecked } from './lib/store.js';
 
 const PAGES = [
   { id: 'overview', area: 'watch', permission: 'health.view', icon: LayoutDashboard, component: OverviewPage },
   { id: 'playback', area: 'watch', permission: 'playback.view', icon: CirclePlay, component: PlaybackPage },
+  { id: 'alerts', area: 'watch', permission: 'alerts.view', icon: Bell, component: AlertsPage },
   { id: 'camera', under: 'overview', permission: 'health.view', component: CameraPage },
   { id: 'cameras', area: 'manage', permission: 'sources.view', icon: Cctv, component: CamerasPage },
   { id: 'storage', area: 'manage', permission: 'storage.view', icon: HardDrive, component: StoragePage },
@@ -35,6 +37,9 @@ const menu = ref(false);                                          // only on nar
 function open(p) { menu.value = false; go(p.id); }
 
 onMounted(findSession);
+let counting;
+watch(() => session.user?.id, (id) => { clearInterval(counting); if (id) { countAlerts(); counting = setInterval(countAlerts, 15_000); } });
+onBeforeUnmount(() => clearInterval(counting));
 watchEffect(() => {
   const title = session.user && page.value ? t(`page.${page.value.id}`) : t('login.title');
   document.title = productName.value ? `${title} – ${productName.value}` : title;
@@ -48,12 +53,12 @@ async function leave() { try { await signOut(); } catch { session.user = null; }
   <div v-else class="shell">
     <header class="side">
       <p class="brand"><img :src="`${linkTo('')}logo?v=${logoVersion}`" alt="" width="36" height="36"><span>{{ productName }}</span></p>
-      <button type="button" class="menu" :aria-expanded="menu" aria-controls="menu" @click="menu = !menu"><Menu :size="20" aria-hidden="true" />{{ t('nav.label') }}</button>
+      <button type="button" class="menu" :aria-expanded="menu" aria-controls="menu" @click="menu = !menu"><Menu :size="20" aria-hidden="true" />{{ t('nav.label') }}<span v-if="unchecked" class="count" aria-hidden="true">{{ number(unchecked) }}</span></button>
       <nav id="menu" :class="{ open: menu }" :aria-label="t('nav.label')">
         <template v-for="[area, list] in areas" :key="area">
           <p v-if="areas.length > 1">{{ t(`nav.${area}`) }}</p>
           <a v-for="p in list" :key="p.id" :href="linkTo(p.id)" :aria-current="p === page ? 'page' : p.id === page.under ? 'true' : undefined" @click.exact.prevent="open(p)">
-            <component :is="p.icon" :size="20" aria-hidden="true" /><span>{{ t(`page.${p.id}`) }}</span>
+            <component :is="p.icon" :size="20" aria-hidden="true" /><span>{{ t(`page.${p.id}`) }}</span><span v-if="p.id === 'alerts' && unchecked" class="count" aria-hidden="true">{{ number(unchecked) }}</span><span v-if="p.id === 'alerts' && unchecked" class="unseen">, {{ t('nav.unchecked', { count: number(unchecked) }) }}</span>
           </a>
         </template>
       </nav>

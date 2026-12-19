@@ -5,7 +5,7 @@ import { get, post, upload } from '../lib/api.js';
 import { ended, language, linkTo, logoVersion, may, say, setBrand, t } from '../lib/store.js';
 import HistoryList from '../parts/HistoryList.vue';
 
-const FIELDS = [['idleHours', 0.25, 720, 'unit.hours'], ['maxDays', 1, 90, 'unit.days'], ['auditDays', 1, 3650, 'unit.days'], ['minFreeGb', 1, 100000, 'GB'], ['checkHours', 0.25, 168, 'unit.hours'], ['missingEntryDays', 0, 3650, 'unit.days']];
+const FIELDS = [['idleHours', 0.25, 720, 'unit.hours'], ['maxDays', 1, 90, 'unit.days'], ['auditDays', 1, 3650, 'unit.days'], ['alertDays', 1, 3650, 'unit.days'], ['minFreeGb', 1, 100000, 'GB'], ['checkHours', 0.25, 168, 'unit.hours'], ['missingEntryDays', 0, 3650, 'unit.days']];
 const values = ref(null);
 const saved = ref({});
 const version = ref(null);

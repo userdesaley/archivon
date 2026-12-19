@@ -3,52 +3,16 @@ import { Diagnostics } from './diagnostics.js';
 import { SaveError } from './documents.js';
 import { statusFor } from './status.js';
 
-const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
-const NOT_YET = 2 * MINUTE;                                       // a file is entered only after it is finished
-const LONGEST_FILE = 10 * MINUTE;
-
-/** How much of the last hour was recorded, for each camera: Map id -> ms. */
-async function recordedIn(db, ids, from, to) {
-  const list = await db.recordings.aggregate([
-    { $match: { sourceId: { $in: ids }, startUtc: { $gt: new Date(from - LONGEST_FILE), $lt: new Date(to) }, endUtc: { $gt: new Date(from) }, state: { $in: ['indexed', 'stored'] } } },
-    { $group: { _id: '$sourceId', ms: { $sum: { $subtract: [{ $min: ['$endUtc', new Date(to)] }, { $max: ['$startUtc', new Date(from)] }] } }, files: { $sum: 1 } } },
-  ]).toArray();
-  return new Map(list.map((x) => [x._id, { ms: Math.max(0, x.ms), files: x.files }]));
-}
+const HOUR = 3_600_000;
 
 /** The addresses for the overview, one camera, and diagnostics. */
 export function overviewRoutes(c, { change, read }) {
   const { accounts, documents, db, ask } = c;
   const diagnostics = new Diagnostics(c);
-  let hour = null;                                               // the same for all users, so it is calculated once for all of them
-
-  async function lastHour() {
-    const now = Date.now();
-    if (hour && now - hour.at < 20_000) return hour.value;
-    hour = { at: now, value: (async () => {
-      const [from, to] = [now - NOT_YET - HOUR, now - NOT_YET];
-      const cameras = (await documents.read('cameras')).value.filter((x) => x.enabled);
-      const recorded = await recordedIn(db, cameras.map((x) => x.id), from, to);
-      const list = await Promise.all(cameras.map(async (x) => {
-        const { ms = 0, files = 0 } = recorded.get(x.id) ?? {};
-        let expected = HOUR;
-        if (ms < 0.98 * HOUR) {
-          // A camera that began during this hour can't have recorded all of it.
-          const first = await db.recordings.findOne({ sourceId: x.id }, { sort: { startUtc: 1 }, projection: { startUtc: 1 } });
-          expected = first ? Math.max(0, Math.min(HOUR, to - first.startUtc.getTime())) : null;
-        }
-        return { id: x.id, groups: x.groups, files, minutes: ms / MINUTE, expected: expected === null ? null : expected / MINUTE };
-      }));
-      return { from, to, cameras: list };
-    })() };
-    hour.value.catch(() => { hour = null; });
-    return hour.value;
-  }
 
   return [
     read('/api/overview', 'health.view', async ({ user }) => {
-      const { from, to, cameras } = await lastHour();
+      const { from, to, cameras } = await c.lastHour.get();
       return { hour: { from, to, cameras: cameras.filter((x) => maySee(user.groups, x.groups)).map(({ groups: _, ...x }) => { void _; return x; }) } };
     }),
     read('/api/sources/details', 'health.view', async ({ user, query }) => {
@@ -59,7 +23,7 @@ export function overviewRoutes(c, { change, read }) {
         ask('recorder', 'camera-past', { id: source.id }).catch(() => null),
         db.recordings.findOne({ sourceId: source.id, state: { $in: ['indexed', 'stored'] } }, { sort: { startUtc: -1 }, projection: { startUtc: 1, endUtc: 1, size: 1, video: 1, hasAudio: 1 } }),
         db.recordings.aggregate([{ $match: { sourceId: source.id, startUtc: { $gte: since } } }, { $group: { _id: '$state', files: { $sum: 1 }, ms: { $sum: { $subtract: ['$endUtc', '$startUtc'] } }, bytes: { $sum: '$size' } } }]).toArray(),
-        lastHour(),
+        c.lastHour.get(),
       ]);
       const of = (...states) => day.filter((x) => states.includes(x._id)).reduce((a, x) => ({ files: a.files + x.files, ms: a.ms + x.ms, bytes: a.bytes + x.bytes }), { files: 0, ms: 0, bytes: 0 });
       const { address, port, networkCard, url, secretEnd, ...open } = source;

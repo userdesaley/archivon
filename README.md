@@ -2,7 +2,7 @@
 
 Archivon records many camera streams around the clock and plays them back in the browser. It runs on Windows as one service. The interface is in Hebrew and English.
 
-> **Early development.** Archivon records cameras, stores the recordings, plays them back after signing in, and is managed in the browser. It was tested with made-up cameras only. Alerts, HTTPS and the Windows service are still missing.
+> **Early development.** Archivon records cameras, stores the recordings, plays them back after signing in, and is managed in the browser. It was tested with made-up cameras only. HTTPS and the Windows service are still missing.
 
 ## What it will and will not do
 
@@ -49,6 +49,7 @@ This starts three made-up cameras that send only inside your computer, and write
 |---|---|
 | Overview | Shows the cameras by state, how much of the last hour was recorded, and what needs attention |
 | Playback | Finds and plays recordings |
+| Alerts | Lists problems that lasted for a while, until somebody checks them off |
 | Cameras | Adds, tries, changes, restarts and removes cameras, and imports many from a CSV file |
 | Storage | Adds and checks storage folders, compares them with the database, and confirms a large deletion |
 | Users, Roles | Who may sign in, what they may do, and which cameras they see |
@@ -57,6 +58,15 @@ This starts three made-up cameras that send only inside your computer, and write
 | Diagnostics | The parts of the system, versions, logs, and a report for support without private data |
 
 Cameras, storage folders and settings keep a history, and an earlier version can be brought back.
+
+### Alerts
+
+Archivon notices by itself when, for example, a camera stays offline, a disk fills up, or a storage folder can't be reached. The number of unchecked alerts is in the menu on every page. Nothing is sent: no e-mail and no messages.
+
+- An alert ends by itself when the problem is gone, and stays in the list until somebody checks it off.
+- Cameras that fail together share one alert. One that comes and goes makes one, not many.
+- Each rule can be changed or turned off, and alerts can be paused for 1, 4 or 24 hours.
+- Archivon can't tell when the whole computer is off.
 
 ### Import cameras
 
@@ -176,6 +186,7 @@ A file is called, for example, `gate-north\2026-12-18\gate-north_20261218T213000
 | `access.idleHours`, `access.maxDays` | When a user must sign in again |
 | `access.auditPlayback` | `false`: don't note who played what |
 | `access.auditDays` | How long the audit log is kept |
+| `alerts.keepDays` | How long alerts that have ended are kept |
 | `storage.checkHours` | How often the storage folders are compared with the database |
 | `storage.missingEntryDays` | After this many days the database entry of a missing file is removed. `0` keeps it |
 

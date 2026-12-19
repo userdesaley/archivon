@@ -1,6 +1,7 @@
 import express from 'express';
 import { PERMISSIONS } from '../shared/permissions.js';
 import { settingsOf } from '../shared/settings.js';
+import { alertRoutes } from './alert-routes.js';
 import { MAX_LOGO } from './brand.js';
 import { deviceRoutes } from './device-routes.js';
 import { SaveError } from './documents.js';
@@ -28,6 +29,7 @@ export function adminRoutes(c, body) {
   ];
 
   return [
+    ...alertRoutes(c, { change, read, versions }),
     ...overviewRoutes(c, { change, read }),
     ...deviceRoutes(c, { change, read, versions }),
     read('/api/users', 'users.view', async () => ({ users: await accounts.users(), roles: (await accounts.roles()).map(named) })),

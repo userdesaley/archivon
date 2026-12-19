@@ -17,6 +17,7 @@
 - An overview, details for each camera, and diagnostics with logs, a restart for each part, and a report without private data.
 - RTSP, HTTP, HLS and RTMP cameras, with a name and password. Passwords are kept encrypted and are never shown, logged or written into a command line.
 - The camera's answer is named: wrong password, too many connections, unknown stream, certificate, or a kind of video that can't be recorded.
+- Alerts on the screen: problems that last are listed until somebody checks them off. The rules can be changed, and alerts can be paused.
 - Playback in the browser: search, a timeline that shows gaps, damaged and deleted files, speeds from 0.5× to 16×, and keyboard shortcuts.
 - Fixed: when Archivon started before MongoDB, files were not entered until the next start.
 - Fixed: on a very busy computer a part could be ended as frozen while it was still starting.

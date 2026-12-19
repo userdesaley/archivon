@@ -5,9 +5,11 @@ import { isDatabaseError } from '../shared/database.js';
 import { ROOT } from '../shared/paths.js';
 import { Secrets } from '../shared/secrets.js';
 import { AskError } from '../shared/worker.js';
+import { Alerts } from './alerts.js';
 import { Brand } from './brand.js';
 import { Documents, SaveError } from './documents.js';
 import { FileError } from './files.js';
+import { LastHour } from './last-hour.js';
 import { routes } from './routes.js';
 
 export const PUBLIC_DIR = path.join(ROOT, 'server', 'public');
@@ -37,8 +39,12 @@ export function createApp({ basePath, accounts, db, config, getState, ask, log, 
   });
 
   const brand = new Brand(config.dataDir);
+  const documents = db ? new Documents({ db, config }) : null;
+  const lastHour = db ? new LastHour({ db, documents }) : null;
+  // It only looks at the state when somebody starts it. Without that the list stays as it is.
+  const alerts = new Alerts({ config, db, log, getState, getHour: lastHour && (() => lastHour.get()) });
   const context = {
-    brand, secrets: new Secrets(config.dataDir), documents: db ? new Documents({ db, config }) : null, accounts, db, config, getState, ask, log, fileTiming,
+    brand, secrets: new Secrets(config.dataDir), documents, lastHour, alerts, accounts, db, config, getState, ask, log, fileTiming,
     ip: (req) => req.socket.remoteAddress ?? '',
     token: tokenOf,
     setCookie(res, token) {
@@ -92,5 +98,6 @@ export function createApp({ basePath, accounts, db, config, getState, ask, log, 
     else log.error(err, 'request failed');
     res.status(status).json(body);
   });
+  app.alerts = alerts;
   return app;
 }

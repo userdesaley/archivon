@@ -15,6 +15,7 @@ export const SETTINGS = {
   minFreeGb: { at: ['recorder', 'minFreeGb'], schema: z.number().min(1).max(100_000) },
   checkHours: { at: ['storage', 'checkHours'], schema: z.number().min(0.25).max(168) },
   missingEntryDays: { at: ['storage', 'missingEntryDays'], schema: z.int().min(0).max(3650) },
+  alertDays: { at: ['alerts', 'keepDays'], schema: z.int().min(1).max(3650) },
   logLevel: { at: ['logs', 'level'], schema: z.enum(['debug', 'info', 'warn', 'error']) },
 };
 const schema = z.strictObject(Object.fromEntries(Object.entries(SETTINGS).map(([k, s]) => [k, s.schema.optional()])));

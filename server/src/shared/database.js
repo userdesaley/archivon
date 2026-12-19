@@ -47,6 +47,7 @@ export class Database {
   get audit() { return this.#db().collection('audit'); }
   /** Every version of the cameras, storage folders and settings. */
   get changes() { return this.#db().collection('changes'); }
+  get alerts() { return this.#db().collection('alerts'); }
   get throttle() { return this.#db().collection('throttle'); }
 
   /** Fails when the database can't be used. */
@@ -62,6 +63,7 @@ export class Database {
       { key: { missingSince: 1 }, partialFilterExpression: { state: 'missing' } },
     ]);
     await this.changes.createIndex({ kind: 1, _id: -1 });
+    await this.alerts.createIndexes([{ key: { startedAt: -1 } }, { key: { 'cameras.id': 1, startedAt: -1 } }, { key: { expiresAt: 1 }, expireAfterSeconds: 0 }]);
     this.#prepared = true;
   }
 

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ObjectId } from 'mongodb';
+import { parseRules } from '../shared/alert-rules.js';
 import { parseLocations } from '../mover/locations.js';
 import { parseSources } from '../recorder/sources.js';
 import { ListError } from '../shared/list-file.js';
@@ -20,7 +21,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 /** What changed between two versions, entry by entry: [{what, id, name, fields: [{field, before, after}]}] */
 export function differences(kind, before, after) {
   const fieldsOf = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => !same(a[k], b[k])).map((field) => ({ field, before: a[field] ?? null, after: b[field] ?? null }));
-  if (kind === 'settings') { const fields = fieldsOf(before ?? {}, after ?? {}); return fields.length ? [{ what: 'changed', id: 'settings', name: '', fields }] : []; }
+  if (['settings', 'alerts'].includes(kind)) { const fields = fieldsOf(before ?? {}, after ?? {}); return fields.length ? [{ what: 'changed', id: kind, name: '', fields }] : []; }
   const old = new Map((before ?? []).map((x) => [x.id, x]));
   const list = [];
   for (const x of after ?? []) {
@@ -49,6 +50,7 @@ export class Documents {
     return {
       cameras: { file: path.join(dataDir, 'sources.json'), empty: [], check: list(parseSources) },
       locations: { file: path.join(dataDir, 'locations.json'), empty: [], check: list((json) => parseLocations(json, recorder.workDir)) },
+      alerts: { file: path.join(dataDir, 'alerts.json'), empty: {}, check: (value) => { const r = parseRules(value); if (r.issues) throw new SaveError(400, 'mistakes', r.issues); return r.rules; } },
       settings: { file: path.join(dataDir, 'settings.json'), empty: {}, check: (value) => { const r = parseSettings(value); if (r.issues) throw new SaveError(400, 'mistakes', r.issues); return r.settings; } },
     }[kind];
   }
