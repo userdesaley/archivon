@@ -39,7 +39,7 @@ export function when(value, time = true) {
   return f.format(new Date(value));
 }
 /** The built-in roles have names in both languages; the others were named by somebody. */
-export const roleName = ({ id, name }) => (['administrator', 'superuser', 'user'].includes(id) ? t(`role.${id}`) : name);
+export const roleName = ({ id, name }) => (['administrator', 'superuser', 'user'].includes(id) ? t(`role.${id}`) : id === 'camera-manager' && name === 'Camera manager' ? t('role.camera-manager') : name);
 
 /** A short message that goes away by itself. */
 export const message = ref(null);

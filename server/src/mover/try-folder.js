@@ -8,7 +8,7 @@ import { MARKER } from './place.js';
  * The file has a new random name and is only made if there is none with it, so nothing else can be touched.
  * Returns {exists, readable, writable, total, free, marker: null | 'own' | 'foreign'}.
  */
-export async function tryFolder(root, { id, installation }) {
+export async function tryFolder(root, { id, installation, readOnly = false }) {
   const result = { exists: false, readable: false, writable: false, total: null, free: null, marker: null };
   try {
     await readdir(root);
@@ -25,6 +25,7 @@ export async function tryFolder(root, { id, installation }) {
     result.total = s.blocks * s.bsize;
     result.free = s.bavail * s.bsize;
   } catch { /* some servers don't say */ }
+  if (readOnly) return result;                                   // nothing is ever written there, not even for a moment
   try {
     const mark = JSON.parse(await readFile(path.join(root, MARKER), 'utf8'));
     result.marker = mark?.installation === installation && mark?.location === id ? 'own' : 'foreign';

@@ -26,13 +26,13 @@ const editing = ref(null);
 const checked = ref(null);
 const checking = ref(false);
 function open(f) {
-  form.value = f ? { id: f.id, name: f.name, root: f.root, default: f.default, cleanupDays: f.cleanupDays ?? '' } : { name: '', root: '', default: !data.value.folders.length, cleanupDays: '' };
+  form.value = f ? { id: f.id, name: f.name, root: f.root, default: f.default, cleanupDays: f.cleanupDays ?? '', readOnly: f.readOnly } : { name: '', root: '', default: !data.value.folders.length, cleanupDays: '' };
   version.value = data.value.version; issues.value = []; checked.value = null;
   editing.value.open();
 }
 async function marking(job) { issues.value = []; try { return await job(); } catch (e) { issues.value = e.issues ?? []; throw e; } }
 async function save() {
-  await marking(() => post('api/locations/save', { folder: { ...form.value, cleanupDays: form.value.cleanupDays || undefined }, version: version.value }));
+  await marking(() => post('api/locations/save', { folder: { ...form.value, readOnly: undefined, cleanupDays: form.value.cleanupDays || undefined }, version: version.value }));
   say('storage.saved');
   await refresh();
 }
@@ -41,8 +41,8 @@ async function check() {
   try {
     const r = await marking(() => post('api/locations/check', { id: form.value.id, root: form.value.root }));
     // After a change of the path, the marker of the old folder must be there too.
-    const text = r.marker === 'foreign' ? 'foreign' : r.writable ? 'works' : r.exists ? 'noRights' : r.canBeMade ? 'willBeMade' : 'notThere';
-    checked.value = { text, good: ['works', 'willBeMade'].includes(text), ...r };
+    const text = form.value.readOnly && r.readable ? 'readable' : r.marker === 'foreign' ? 'foreign' : r.writable ? 'works' : r.exists ? 'noRights' : r.canBeMade ? 'willBeMade' : 'notThere';
+    checked.value = { text, good: ['works', 'willBeMade', 'readable'].includes(text), ...r };
   } catch (e) { if (!ended(e)) checked.value = { error: t(`error.${e.code}`) }; }
   checking.value = false;
 }
@@ -69,18 +69,19 @@ onMounted(load);
     <p v-if="!data.folders.length" class="soft">{{ t('storage.empty') }}</p>
     <article v-for="f in data.folders" :key="f.id" class="card pad">
       <div class="row between">
-        <div><h2><bdi>{{ f.name }}</bdi></h2><p class="soft break"><bdi dir="ltr" class="mono">{{ f.root }}</bdi><span v-if="f.default"> · {{ t('storage.default') }}</span></p></div>
+        <div><h2><bdi>{{ f.name }}</bdi></h2><p class="soft break"><bdi dir="ltr" class="mono">{{ f.root }}</bdi><span v-if="f.default"> · {{ t('storage.default') }}</span></p><p v-if="f.readOnly" class="soft">{{ t('storage.old') }}</p></div>
         <StateMark :look="lookOf(f)" :text="t(`folder.${textOf(f)}`)" />
       </div>
       <template v-if="!lost && f.status">
         <p v-for="w in f.status.warnings" :key="w" class="notice">{{ t(`warning.${w}`) }}</p>
         <div v-if="f.status.total !== null"><PhraseText name="folder.free" :values="{ free: bytes(f.status.free), total: bytes(f.status.total) }" /><div class="bar" aria-hidden="true"><span :style="{ width: `${(1 - f.status.free / f.status.total) * 100}%` }"></span></div></div>
         <dl>
-          <div><dt>{{ t('folder.perDay') }}</dt><dd><bdi v-if="f.status.perDay !== null" dir="ltr" class="mono">{{ bytes(f.status.perDay) }}</bdi><template v-else>{{ t('folder.tooEarly') }}</template></dd></div>
-          <div><dt>{{ t('folder.daysLeft') }}</dt><dd><bdi dir="ltr" class="mono">{{ f.status.daysLeft === null ? '—' : number(f.status.daysLeft) }}</bdi></dd></div>
+          <template v-if="!f.readOnly"><div><dt>{{ t('folder.perDay') }}</dt><dd><bdi v-if="f.status.perDay !== null" dir="ltr" class="mono">{{ bytes(f.status.perDay) }}</bdi><template v-else>{{ t('folder.tooEarly') }}</template></dd></div>
+          <div><dt>{{ t('folder.daysLeft') }}</dt><dd><bdi dir="ltr" class="mono">{{ f.status.daysLeft === null ? '—' : number(f.status.daysLeft) }}</bdi></dd></div></template>
           <div><dt>{{ t('folder.missing') }}</dt><dd><bdi dir="ltr" class="mono">{{ number(f.status.missing) }}</bdi></dd></div>
           <div><dt>{{ t('storage.lastCheck') }}</dt><dd>{{ f.status.comparing ? t('storage.running') : f.status.lastCheck ? when(f.status.lastCheck.at) : t('storage.notYet') }}</dd></div>
         </dl>
+        <p v-if="f.readOnly && f.status.toCheck !== null" class="soft">{{ f.status.toCheck ? t('storage.toCheck', { files: number(f.status.toCheck) }) : t('storage.allChecked') }}</p>
         <p v-if="f.status.cleanup" class="soft"><PhraseText name="folder.cleanup" :values="{ days: number(f.status.cleanup.days), needed: bytes(f.status.cleanup.needed), available: bytes(f.status.cleanup.available) }" /></p>
         <p v-if="f.status.lastCheck" class="soft">{{ t('storage.result', { checked: number(f.status.lastCheck.checked), missing: number(f.status.lastCheck.missing), returned: number(f.status.lastCheck.returned), unknown: number(f.status.lastCheck.unknown) }) }}</p>
       </template>
@@ -99,7 +100,7 @@ onMounted(load);
     <FieldLine name="name" texts="folder" :issues="issues" :label="t('field.name')"><input v-model="form.name" required maxlength="80" dir="auto"></FieldLine>
     <FieldLine name="root" texts="folder" :issues="issues" :label="t('field.root')" :hint="t(form.id ? 'field.root.change' : 'field.root.hint')"><input v-model.trim="form.root" required maxlength="200" dir="ltr" spellcheck="false" autocapitalize="none"></FieldLine>
     <FieldLine name="cleanupDays" texts="folder" :issues="issues" :label="t('field.cleanupDays')" :hint="t('field.cleanupDays.hint')"><input v-model.number="form.cleanupDays" type="number" min="1" max="3650" dir="ltr"></FieldLine>
-    <label class="check"><input v-model="form.default" type="checkbox" :disabled="!data?.folders.length || data.folders.find((f) => f.id === form.id)?.default">{{ t('field.default') }}</label>
+    <label v-if="!form.readOnly" class="check"><input v-model="form.default" type="checkbox" :disabled="!data?.folders.length || data.folders.find((f) => f.id === form.id)?.default">{{ t('field.default') }}</label>
     <div class="row"><button type="button" :disabled="checking || !form.root" @click="check">{{ t(checking ? 'check.running' : 'check.button') }}</button><button v-if="form.id" type="button" @click="askRemove">{{ t('storage.remove') }}</button></div>
     <div role="status">
       <p v-if="checked?.error" class="notice bad">{{ checked.error }}</p>

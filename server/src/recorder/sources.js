@@ -20,6 +20,7 @@ const common = {
   enabled: z.boolean().default(true),
   preset: z.enum(Object.keys(PRESETS)).default('lan'),
   groups: z.array(z.string().trim().min(1).max(40)).max(20).default([]),  // roles can be limited to groups
+  legacyIds: z.array(z.string().min(1).max(200)).max(20).optional(),       // its names in the old system, whose recordings belong to it
   location: z.uuid({ error: 'must be the id of a storage folder' }).optional(),  // without it: the default folder
 };
 /** An address such as rtsp://…. The password is kept elsewhere, so a file with one in it is refused. */

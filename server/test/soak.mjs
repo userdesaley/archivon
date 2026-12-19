@@ -1,9 +1,10 @@
 // A long run with many made-up cameras: node test/soak.mjs [cameras] [minutes] [viewers] [changes]
 // With "changes", other cameras are added, changed and removed all the time, as on the screen.
 // With "mixed" instead, the cameras are of all types, while others have a wrong password or come and go.
+// With "old", 3000 files of the old system are taken over and checked at the same time.
 // Checks that no minute is missing in the storage folder, and measures what Archivon costs. Not part of "npm test".
 import { execFile, spawn } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { cpus, tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -11,13 +12,20 @@ import { MongoClient } from 'mongodb';
 import { camera, freePort, freeUdpPort, pictures, press, recordings, runArchivon, settings, signIn, startDatabase, waitFor, watchStatus, ADMIN } from './helpers.js';
 import { rtmpCamera, rtspCamera, webCamera } from './made-up-cameras.js';
 import { originOf } from '../src/shared/camera-address.js';
+import { Accounts } from '../src/shared/accounts.js';
+import { loadConfig } from '../src/shared/config.js';
+import { Database } from '../src/shared/database.js';
+import { israelTime } from '../src/shared/israel-time.js';
 import { Secrets } from '../src/shared/secrets.js';
+import { Takeover } from '../src/tools/takeover-work.js';
+import { Documents } from '../src/web/documents.js';
 
 const count = Number(process.argv[2] ?? 30);
 const minutes = Number(process.argv[3] ?? 10);
 const viewers = Number(process.argv[4] ?? 0);
 const changing = process.argv[5] === 'changes';
 const mixed = process.argv[5] === 'mixed';
+const withOld = process.argv[5] === 'old';
 const run = promisify(execFile);
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const after = [];
@@ -173,7 +181,33 @@ async function comeAndGo() {
     changes.done += coming.length;
   }
 }
-const changer = mixed ? comeAndGo().catch((e) => changes.errors.push(e.message)) : changing ? change().catch((e) => changes.errors.push(e.message)) : null;
+/** Takes over 3000 made-up files of the old system while everything else goes on. */
+async function takeOver() {
+  const old = path.join(dir, 'old-archive');
+  const clip = path.join(dir, 'clip.mp4');
+  await run('ffmpeg', ['-loglevel', 'error', '-i', video, '-t', '2', '-c', 'copy', clip], { windowsHide: true });
+  const from = Date.parse('2026-07-01T00:00:00Z');
+  for (let i = 0; i < 3000; i += 1) {
+    const name = `gate${i % 5}`;
+    const start = from + i * 60_000;
+    const to = path.join(old, name, `${name}_${israelTime(start).stamp.replace('T', '_').slice(0, 15)}.mp4`);
+    if (i < 5) mkdirSync(path.dirname(to), { recursive: true });
+    copyFileSync(clip, to);
+    utimesSync(to, new Date(start + 2000), new Date(start + 2000));
+    if (i % 50 === 0) await wait(1);
+  }
+  const config = loadConfig(file);
+  const oldDb = new Database(config.database.uri);
+  const work = new Takeover({ db: oldDb, accounts: new Accounts(oldDb), documents: new Documents({ db: oldDb, config }), config });
+  const begin = Date.now();
+  const done = await work.apply(await work.look({ recordings: old }));
+  const entered = Date.now();
+  let left = done.recordings;
+  while (left && !changes.stop) { await wait(1000); left = await oldDb.recordings.countDocuments({ unchecked: true }); }
+  console.log(`old system: ${done.recordings} files entered in ${((entered - begin) / 1000).toFixed(1)} s, ${done.recordings - left} of them checked in ${((Date.now() - entered) / 1000).toFixed(0)} s`);
+  await oldDb.close();
+}
+const changer = withOld ? takeOver().catch((e) => changes.errors.push(e.stack)) : mixed ? comeAndGo().catch((e) => changes.errors.push(e.message)) : changing ? change().catch((e) => changes.errors.push(e.message)) : null;
 const own = new Set(sources.map((s) => s.id));
 while (Date.now() - at < minutes * 60_000) {
   await wait(5000);
@@ -193,6 +227,7 @@ const seconds = (Date.now() - at) / 1000;
 watching.stop = true;
 changes.stop = true;
 await changer;
+if (withOld) console.log(`errors of the takeover: ${changes.errors.join(', ') || 'none'}`);
 if (mixed) {
   const cookie = await signIn(`http://127.0.0.1:${port}/`, ADMIN);
   const { alerts } = await (await fetch(`http://127.0.0.1:${port}/api/alerts`, { headers: { cookie } })).json();
@@ -213,7 +248,7 @@ console.log(`stopped with code ${await app.ended} after ${((Date.now() - stopAt)
 for (const s of senders) s.kill();
 
 const client = new MongoClient(db.uri('soak'));
-const entries = await client.db().collection('recordings').find({ sourceId: { $ne: 'old' } }).toArray();
+const entries = await client.db().collection('recordings').find({ sourceId: { $ne: 'old' }, container: { $ne: 'mp4' } }).toArray();
 await client.close();
 const told = entries.filter((e) => own.has(e.sourceId)).map((e) => ({ slug: e.slug, startMs: e.startUtc.getTime(), endMs: e.endUtc.getTime(), file: path.join(root, e.relPath ?? 'not moved') }));
 console.log(`entries: ${entries.length}, stored: ${entries.filter((e) => e.state === 'stored' && !e.work).length}, left in the working folder: ${recordings(path.join(dir, 'work')).length}`);

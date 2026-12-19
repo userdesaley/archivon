@@ -163,7 +163,7 @@ export class Accounts {
     if (now - s.usedAt.getTime() > MINUTE) {
       await this.#db.sessions.updateOne({ _id: id }, { $set: { usedAt: new Date(now), expiresAt: new Date(Math.min(now + idleMs, s.createdAt.getTime() + maxMs)) } });
     }
-    return { id: user._id, username: user.username, name: user.name, role: role._id, permissions: role.permissions, groups: role.groups };
+    return { id: user._id, username: user.username, name: user.name, role: role._id, permissions: role.permissions, groups: role.groups, ...(user.mustChange ? { mustChange: true } : {}) };
   }
 
   async signOut(token, ip) {
@@ -216,13 +216,14 @@ export class Accounts {
     return found;
   }
 
-  async addUser({ username, name, password, role }, by) {
+  /** `mustChange`: the password is good for one sign-in, and then the user must choose one. */
+  async addUser({ username, name, password, role, mustChange = false }, by) {
     await this.#prepare();
     const normal = normalName(username ?? '');
     if (!NAME.test(normal)) throw new AccountError('bad-username');
     this.#mayGive(by, await this.#role(role));
     checkPassword(password);
-    const user = { _id: randomUUID(), username: normal, name: String(name ?? '').trim().slice(0, 80) || normal, role, hash: await this.#passwords.hash(password, this.#cost), disabled: false, createdAt: new Date(this.#now()) };
+    const user = { _id: randomUUID(), username: normal, name: String(name ?? '').trim().slice(0, 80) || normal, role, hash: await this.#passwords.hash(password, this.#cost), disabled: false, createdAt: new Date(this.#now()), ...(mustChange ? { mustChange } : {}) };
     try {
       await this.#db.users.insertOne(user);
     } catch (e) {
@@ -249,11 +250,11 @@ export class Accounts {
     await this.audit({ ...by, action: 'user-changed', detail: { user: user.username, before: { role: user.role, disabled: user.disabled }, after: { role: next.role, disabled: next.disabled } } });
   }
 
-  async setPassword(username, password, by) {
+  async setPassword(username, password, by, { mustChange = false } = {}) {
     const user = await this.#user(username);
     if (by?.actor?.id !== user._id) await this.#mayChange(by, user);
     checkPassword(password);
-    await this.#db.users.updateOne({ _id: user._id }, { $set: { hash: await this.#passwords.hash(password, this.#cost) } });
+    await this.#db.users.updateOne({ _id: user._id }, { $set: { hash: await this.#passwords.hash(password, this.#cost), ...(mustChange ? { mustChange } : {}) }, ...(mustChange ? {} : { $unset: { mustChange: '' } }) });
     await this.#endSessions(user._id);
     await this.#db.throttle.deleteOne({ _id: `user:${sha(user.username)}` });
     await this.audit({ ...by, action: 'password-changed', detail: { user: user.username } });
@@ -267,6 +268,7 @@ export class Accounts {
     if (waitMs > 0) throw new AccountError('too-many-tries', { waitS: Math.ceil(waitMs / 1000) });
     const user = await this.#user(me.username);
     if (!await this.#passwords.compare(String(before ?? ''), user.hash)) throw new AccountError('wrong-password');
+    if (after === before) throw new AccountError('password-same');
     await this.setPassword(me.username, after, { userId: me.id, username: me.username, ip });
   }
 
@@ -275,6 +277,42 @@ export class Accounts {
     await this.#mayChange(by, user);
     await this.#endSessions(user._id);
     await this.audit({ ...by, action: 'sessions-ended', detail: { user: user.username } });
+  }
+
+  // --- users of the old system
+
+  /** Why a user of the old system can't be taken over, or null. */
+  refusesOld({ username, hash }) {
+    if (typeof username !== 'string' || !NAME.test(normalName(username))) return 'the user name is not allowed';
+    return typeof hash === 'string' && /^\$2[aby]\$\d\d\$[./A-Za-z0-9]{53}$/.test(hash) ? null : 'the password can not be read';
+  }
+
+  hashFits(password, hash) { return this.#passwords.compare(password, hash); }
+
+  async ensureRole(role, by) {
+    await this.#prepare();
+    if (!await this.#db.roles.findOne({ _id: role.id })) await this.addRole(role, by);
+  }
+
+  /** The old password works until the first sign-in. Then a new one must be chosen. */
+  async takeOver({ username, name, role, hash }, by) {
+    await this.#prepare();
+    await this.#role(role);
+    const normal = normalName(username);
+    await this.#db.users.insertOne({ _id: randomUUID(), username: normal, name: name || normal, role, hash, disabled: false, createdAt: new Date(this.#now()), mustChange: true, takeover: true });
+    await this.audit({ ...by, action: 'user-added', detail: { user: normal, role, takeover: true } });
+  }
+
+  /** Removes the users that were taken over and have not chosen a password of their own yet. */
+  async undoTakeOver(by) {
+    const list = await this.#db.users.find({ takeover: true }).toArray();
+    const gone = list.filter((u) => u.mustChange);
+    for (const u of gone) {
+      await this.#endSessions(u._id);
+      await this.#db.users.deleteOne({ _id: u._id });
+      await this.audit({ ...by, action: 'user-removed', detail: { user: u.username } });
+    }
+    return { removed: gone.length, kept: list.filter((u) => !u.mustChange).map((u) => u.username) };
   }
 
   // --- roles

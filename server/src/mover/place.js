@@ -29,9 +29,10 @@ export async function installationId(dataDir) {
  * Only ENOENT means "not there". A server that is gone gives other codes, such as UNKNOWN.
  */
 export class Place {
-  #root; #owner; #id;
+  #root; #owner; #id; #readOnly;
 
-  constructor({ root, id, installation }) { this.#root = root; this.#id = id; this.#owner = installation; }
+  /** `readOnly`: a folder of the old system. It has no marker, and nothing is ever written there. */
+  constructor({ root, id, installation, readOnly = false }) { this.#readOnly = readOnly; this.#root = root; this.#id = id; this.#owner = installation; }
 
   path(rel) { return path.join(this.#root, ...rel.split('/')); }
 
@@ -40,6 +41,10 @@ export class Place {
    * `firstUse`: the folder was never used before, so it may be made and marked.
    */
   async verify(firstUse) {
+    if (this.#readOnly) {
+      try { await readdir(this.#root); } catch (e) { throw new PlaceError('unreachable', `the folder can not be opened (${e.code})`); }
+      return;
+    }
     let text;
     try {
       if (firstUse) await mkdir(this.#root, { recursive: true });
@@ -67,6 +72,8 @@ export class Place {
     return { total: s.blocks * s.bsize, free: s.bavail * s.bsize };
   }
 
+  #mayWrite() { if (this.#readOnly) throw new Error('nothing may be written into a folder of the old system'); }
+
   async size(rel) {
     try {
       return (await stat(this.path(rel))).size;
@@ -88,6 +95,7 @@ export class Place {
 
   /** Moves within the same disk. Returns false when it is another disk and the file must be copied. */
   async take(from, rel) {
+    this.#mayWrite();
     await mkdir(path.dirname(this.path(rel)), { recursive: true });
     try {
       await rename(from, this.path(rel));
@@ -100,6 +108,7 @@ export class Place {
 
   /** Copies under a temporary name, and gives the copy its real name only when it is complete and on the disk. */
   async copy(from, rel, size) {
+    this.#mayWrite();
     const part = `${this.path(rel)}.partial`;
     await copyFile(from, part);
     const handle = await open(part, 'r+');

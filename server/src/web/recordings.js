@@ -4,6 +4,26 @@ const HOUR = 3_600_000;
 const LONGEST_FILE_MS = 10 * 60_000;                              // files are about a minute; this bounds the search
 const KINDS = { indexed: 'ok', stored: 'ok', quarantined: 'damaged', missing: 'deleted' };
 
+const PLAYABLE = new Set(['h264', 'hevc']);                       // the old system recorded whatever came
+
+/**
+ * While both systems recorded the same camera, each minute exists twice. The old one is left out, or it would be
+ * played twice. Entries are sorted by their start.
+ */
+function withoutDoubles(entries) {
+  if (!entries.some((e) => e.container === 'mp4')) return entries;
+  const fresh = entries.filter((e) => e.container !== 'mp4' && KINDS[e.state] === 'ok').map((e) => [e.startUtc.getTime(), e.endUtc.getTime()]);
+  let first = 0;
+  return entries.filter((e) => {
+    if (e.container !== 'mp4') return true;
+    const [from, to] = [e.startUtc.getTime(), e.endUtc.getTime()];
+    while (first < fresh.length && fresh[first][1] < from - LONGEST_FILE_MS) first += 1;
+    let covered = 0;
+    for (let i = first; i < fresh.length && fresh[i][0] < to; i += 1) covered += Math.max(0, Math.min(to, fresh[i][1]) - Math.max(from, fresh[i][0]));
+    return covered <= (to - from) / 2;
+  });
+}
+
 /** Finds recordings for a user. A camera outside the user's groups is treated like one that does not exist. */
 export class Recordings {
   #db;
@@ -30,9 +50,9 @@ export class Recordings {
   async find(cameraId, from, to, asOf) {
     const entries = await this.#db.recordings.find({
       sourceId: cameraId, startUtc: { $gt: new Date(from - LONGEST_FILE_MS), $lt: new Date(to) }, endUtc: { $gt: new Date(from) }, enteredAt: { $lte: new Date(asOf) },
-    }, { projection: { state: 1, startUtc: 1, endUtc: 1, durationMs: 1, size: 1, video: 1, hasAudio: 1 } }).sort({ startUtc: 1 }).toArray();
-    return entries.filter((e) => KINDS[e.state]).map((e) => ({
-      id: e._id.toHexString(), kind: KINDS[e.state], start: e.startUtc.getTime(), end: e.endUtc.getTime(),
+    }, { projection: { state: 1, startUtc: 1, endUtc: 1, durationMs: 1, size: 1, video: 1, hasAudio: 1, container: 1 } }).sort({ startUtc: 1 }).toArray();
+    return withoutDoubles(entries.filter((e) => KINDS[e.state])).map((e) => ({
+      id: e._id.toHexString(), kind: KINDS[e.state] === 'ok' && !PLAYABLE.has(e.video?.codec ?? 'h264') ? 'foreign' : KINDS[e.state], start: e.startUtc.getTime(), end: e.endUtc.getTime(),
       ms: e.durationMs ?? null, size: e.size, audio: e.hasAudio ?? false, codec: e.video?.codec ?? null, width: e.video?.width ?? null, height: e.video?.height ?? null,
     }));
   }

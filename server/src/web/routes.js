@@ -3,6 +3,7 @@ import { pipeline } from 'node:stream/promises';
 import { adminRoutes } from './admin-routes.js';
 import { liveStatus } from './live.js';
 import { Files, readRangeHeader } from './files.js';
+import { Repacker } from './repack.js';
 import { playlist, readRange, Recordings } from './recordings.js';
 import { statusFor } from './status.js';
 
@@ -17,6 +18,7 @@ export function routes(c) {
     db: c.db, config: c.config, timing: c.fileTiming,
     locationStates: () => new Map((c.getState().reports.storage?.locations ?? []).map((l) => [l.id, l.state])),
   });
+  const repacker = c.repacker ?? new Repacker({ ffmpegDir: c.config?.recorder.ffmpegDir ?? null });
   const played = new Map();                                      // what was noted in the audit log a moment ago
 
   /** The camera and range of a request, or an answer that says what is wrong. */
@@ -81,6 +83,15 @@ export function routes(c) {
     { method: 'get', path: '/api/segment/:id.ts', access: 'playback.view', async handle(req, res) {
       const entry = await files.entry(req.params.id);
       if (!entry || !await recordings.camera(req.user, entry.sourceId)) { res.status(404).json({ error: 'not-found' }); return; }
+      if (entry.container === 'mp4') {
+        const old = await files.oldFile(entry);
+        if (!old) { res.status(404).json({ error: 'not-found' }); return; }
+        const gone = new AbortController();
+        res.on('close', () => gone.abort());
+        if (res.destroyed || res.closed) return;                   // it left while we were looking, and that is not told again
+        await repacker.send(old, res, gone.signal);
+        return;
+      }
       const file = await files.open(req.params.id);
       if (!file) { res.status(404).json({ error: 'not-found' }); return; }
       const part = readRangeHeader(req.headers.range, file.size);

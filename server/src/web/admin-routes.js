@@ -33,9 +33,9 @@ export function adminRoutes(c, body) {
     ...overviewRoutes(c, { change, read }),
     ...deviceRoutes(c, { change, read, versions }),
     read('/api/users', 'users.view', async () => ({ users: await accounts.users(), roles: (await accounts.roles()).map(named) })),
-    change('/api/users/add', 'users.manage', ({ username, name, password, role }, who) => accounts.addUser({ username, name, password, role }, who)),
+    change('/api/users/add', 'users.manage', ({ username, name, password, role, mustChange }, who) => accounts.addUser({ username, name, password, role, mustChange: mustChange === true }, who)),
     change('/api/users/change', 'users.manage', ({ username, role, disabled }, who) => accounts.changeUser(username, { ...(role === undefined ? {} : { role }), ...(disabled === undefined ? {} : { disabled: disabled === true }) }, who)),
-    change('/api/users/password', 'users.manage', ({ username, password }, who) => accounts.setPassword(username, password, who)),
+    change('/api/users/password', 'users.manage', ({ username, password, mustChange }, who) => accounts.setPassword(username, password, who, { mustChange: mustChange === true && username !== who.username })),
     change('/api/users/sign-out', 'users.manage', ({ username }, who) => accounts.endSessionsOf(username, who)),
 
     read('/api/roles', 'users.view', async () => ({ permissions: PERMISSIONS, roles: (await accounts.roles()).map(named), groups: (await c.db.sources.distinct('groups')).filter(Boolean).sort() })),

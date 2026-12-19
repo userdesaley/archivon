@@ -67,7 +67,16 @@ export class Files {
   /** The entry with its camera, or null. Anything that is not an id is simply not found. */
   async entry(id) {
     if (!/^[0-9a-f]{24}$/.test(id)) return null;
-    return this.#db.recordings.findOne({ _id: new ObjectId(id) }, { projection: { sourceId: 1, state: 1, work: 1, origin: 1, locationId: 1, relPath: 1 } });
+    return this.#db.recordings.findOne({ _id: new ObjectId(id) }, { projection: { sourceId: 1, state: 1, work: 1, origin: 1, locationId: 1, relPath: 1, container: 1 } });
+  }
+
+  /** The complete path of an old MP4 file, after making sure that it can be opened. null when it is gone. */
+  async oldFile(e) {
+    if (!['indexed', 'stored'].includes(e.state)) return null;
+    const found = await this.#openEntry(e);
+    if (!found) return null;
+    found.handle.close().catch(() => {});
+    return path.join(await this.#root(e.locationId), ...e.relPath.split('/'));
   }
 
   async #openEntry(e) {

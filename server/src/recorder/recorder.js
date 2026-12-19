@@ -245,7 +245,7 @@ export class Recorder extends EventEmitter {
     const wanted = new Map(this.#ffmpeg && this.#paused === false && !this.#stopping
       ? this.#list.items.filter((s) => s.enabled).map((s) => [s.id, s]) : []);
     // Where the files go afterwards, and who may see them, does not matter for the recording.
-    const key = (s) => `${this.#renew} ${this.#renewOf.get(s?.id) ?? 0} ${this.#printOf(s?.id)} ${JSON.stringify(s && { ...s, location: undefined, groups: undefined })}`;
+    const key = (s) => `${this.#renew} ${this.#renewOf.get(s?.id) ?? 0} ${this.#printOf(s?.id)} ${JSON.stringify(s && { ...s, location: undefined, groups: undefined, legacyIds: undefined })}`;
     const gone = [...this.#cameras].filter(([id, c]) => c.key !== key(wanted.get(id)));
     // All old ones end first, because a new one may need the port of an old one.
     await Promise.all(gone.map(([, c]) => c.camera.stop()));

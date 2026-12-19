@@ -2,9 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { BadFile, probe } from '../indexer/probe.js';
 import { isDatabaseError, isDuplicate } from '../shared/database.js';
 import { israelTime } from '../shared/israel-time.js';
+import { readName, timesOf } from '../shared/old-recording.js';
 import { pool } from '../shared/pool.js';
+import { findProgram } from '../shared/programs.js';
 import { AskError } from '../shared/worker.js';
 import { Place, PlaceError } from './place.js';
 import { removeWorkCopy } from './remove-work-copy.js';
@@ -21,6 +24,8 @@ export const LOCATION_TIMING = {
   finalMs: 8_000,                                               // to move the last files when the program stops
 };
 const COPIES = 3;
+const OLD_AT_ONCE = 20;
+const SURELY_BAD = /moov atom not found|the file is empty|no video in the file|length can not be measured/;
 const MAX_MISSING = 0.2;                                          // more than this in one pass is probably not a cleanup
 
 /** The proper name of a recording in a storage folder. `n` is above 1 when the name is taken. */
@@ -37,6 +42,7 @@ export class Location extends EventEmitter {
   #l; #db; #log; #config; #timing; #place; #others;
   #state = 'unknown'; #tries = 0; #nextVerify = 0; #space = null; #usage = null; #total = null;
   #nextUsage = 0; #nextTotal = 0; #nextCheck; #tooMany = null; #unknown = 0; #last = null; #confirmed = null; #comparing = false;
+  #toCheck = null; #badTries = new Map();
   #later = new Map();           // entry -> {tries, at}, files that could not be moved
   #stopping = false; #deadline = Infinity; #wake = null; #kicked = false; #loop = null;
   /** When the current operation began. The program uses it to notice one that hangs. */
@@ -47,7 +53,7 @@ export class Location extends EventEmitter {
     this.#l = location; this.#others = others; this.#db = db; this.#log = log; this.#config = config;
     this.#timing = { ...LOCATION_TIMING, ...timing };
     this.#nextCheck = Date.now() + this.#timing.firstCheckMs;
-    this.#place = new Place({ root: location.root, id: location.id, installation });
+    this.#place = new Place({ root: location.root, id: location.id, installation, readOnly: location.readOnly === true });
   }
 
   start() { this.#loop = this.#run(); }
@@ -59,7 +65,7 @@ export class Location extends EventEmitter {
     this.kick();
     await this.#loop;
     try {
-      while (this.#state === 'ok' && Date.now() < this.#deadline && await this.#moveSome());
+      while (!this.#l.readOnly && this.#state === 'ok' && Date.now() < this.#deadline && await this.#moveSome());
     } catch { /* it was reported before, or the database is already closed */ }
   }
 
@@ -84,7 +90,7 @@ export class Location extends EventEmitter {
     const cleanup = cleanupDays && u?.perDay > 0 && s && this.#total !== null
       ? { days: cleanupDays, needed: cleanupDays * u.perDay, available: s.free + this.#total, fits: cleanupDays * u.perDay <= s.free + this.#total } : null;
     const warnings = [];
-    if (this.#state === 'ok') {
+    if (this.#state === 'ok' && !this.#l.readOnly) {
       if (s && s.free < s.total / 10) warnings.push('low-space');
       if (cleanup) { if (!cleanup.fits) warnings.push('cleanup-too-late'); } else if (daysLeft !== null && daysLeft < 7) warnings.push('soon-full');
     }
@@ -93,6 +99,7 @@ export class Location extends EventEmitter {
       id: this.#l.id, name: this.#l.name, default: this.#l.default, state: this.#state,
       total: s?.total ?? null, free: s?.free ?? null, perDay: u?.perDay ?? null, daysLeft, cleanup,
       missing: u?.missing ?? 0, unknown: this.#unknown, warnings,
+      readOnly: this.#l.readOnly === true, toCheck: this.#toCheck,
       comparing: this.#comparing, lastCheck: this.#last,
       tooMany: this.#tooMany && { token: this.#tooMany.token, missing: this.#tooMany.missing, checked: this.#tooMany.checked },
     };
@@ -141,7 +148,7 @@ export class Location extends EventEmitter {
     const now = Date.now();
     if (now < this.#nextVerify && this.#state !== 'ok') return false;
     if (now >= this.#nextVerify) await this.#verify();
-    const moved = await this.#moveSome();
+    const moved = this.#l.readOnly ? await this.#checkOld() : await this.#moveSome();
     if (now >= this.#nextUsage) await this.#measure(now);
     if (now >= this.#nextCheck) {
       this.#comparing = true;
@@ -223,6 +230,45 @@ export class Location extends EventEmitter {
     await recordings.updateOne({ _id: r._id }, { $unset: { work: '' } });
   }
 
+  /**
+   * Measures some files of the old system that were only entered by their name so far: length, picture, true time.
+   * Slowly and behind everything else, because recording goes first. Returns how many were done.
+   */
+  async #checkOld() {
+    const { recordings } = this.#db;
+    const open = { locationId: this.#l.id, unchecked: true };
+    const list = await recordings.find(open).sort({ _id: 1 }).limit(OLD_AT_ONCE).toArray();
+    this.#toCheck = list.length < OLD_AT_ONCE ? list.length : await recordings.countDocuments(open);
+    if (!list.length) return 0;
+    let ffprobe;
+    try { ffprobe = findProgram(this.#config.recorder.ffmpegDir, 'ffprobe.exe'); } catch { return 0; }   // the indexer reports it
+    let done = 0;
+    let broken = null;
+    await pool(list, 2, async (r) => {
+      if (broken || this.#stopping) return;
+      const finish = async (set) => { await recordings.updateOne({ _id: r._id, unchecked: true }, { $set: set, $unset: { unchecked: '' } }); this.#badTries.delete(r.relPath); done += 1; };
+      try {
+        let size;
+        try { size = await this.#busy(this.#place.size(r.relPath)); } catch (e) { broken = e; return; } finally { this.busySince = null; }
+        // Whether it is really gone is decided by the comparison, which knows an unplugged disk from a cleanup.
+        if (size === null) { await finish({ 'legacy.timeBy': null }); return; }
+        if (size === 0) throw new BadFile('the file is empty');
+        const measured = await probe(ffprobe, this.#place.path(r.relPath), { behind: true });
+        const { startMs, endMs, by } = timesOf(readName(path.posix.basename(r.relPath)).starts, r.legacy.writtenMs, measured.durationMs);
+        await finish({ ...measured, size, startUtc: new Date(startMs), endUtc: new Date(endMs), localDate: israelTime(startMs).date, 'legacy.timeBy': by });
+      } catch (e) {
+        if (isDatabaseError(e)) { broken = e; return; }
+        // A server that goes away in this moment looks like a bad file, too.
+        const tries = (this.#badTries.get(r.relPath) ?? 0) + 1;
+        this.#badTries.set(r.relPath, tries);
+        if (tries < (!(e instanceof BadFile) ? 5 : SURELY_BAD.test(e.message) ? 1 : 3)) { this.#nextVerify = 0; return; }
+        try { await finish({ state: 'quarantined', why: e.message.slice(0, 200) }); } catch (x) { broken = x; }
+      }
+    });
+    if (broken) throw broken;
+    return done;
+  }
+
   /** Writes the place into the entry before anything is moved, so that an interrupted move can be finished. */
   async #reserve(r) {
     for (let n = 1; n < 100; n += 1) {
@@ -266,12 +312,14 @@ export class Location extends EventEmitter {
     let checked = 0;
     let unknown = 0;
     let unclear = 0;
+    let oldestLeft = Infinity;
+    const known = { $in: this.#l.readOnly ? ['stored', 'missing', 'quarantined'] : ['stored', 'missing'] };
     const gone = [];
     const back = [];
-    for (const folder of await recordings.distinct('folder', { ...here, state: { $in: ['stored', 'missing'] } })) {
+    for (const folder of await recordings.distinct('folder', { ...here, state: known })) {
       if (this.#stopping) return;
       // First the database and then the folder: a file that arrives in between is then not taken for a missing one.
-      const entries = await recordings.find({ ...here, folder, state: { $in: ['stored', 'missing'] } }, { projection: { relPath: 1, state: 1 } }).toArray();
+      const entries = await recordings.find({ ...here, folder, state: known }, { projection: { relPath: 1, state: 1, startUtc: 1 } }).toArray();
       let names;
       try {
         names = new Set(await this.#busy(this.#place.names(folder)));
@@ -281,23 +329,25 @@ export class Location extends EventEmitter {
       }
       for (const e of entries) {
         const name = path.posix.basename(e.relPath);
-        if (e.state === 'stored') checked += 1;
-        if (names.delete(name)) { if (e.state === 'missing') back.push(e._id); continue; }
-        if (e.state === 'stored') gone.push(e);
+        if (e.state !== 'missing') checked += 1;
+        if (names.delete(name)) { oldestLeft = Math.min(oldestLeft, e.startUtc.getTime()); if (e.state === 'missing') back.push(e._id); continue; }
+        if (e.state !== 'missing') gone.push(e);
       }
-      const extra = [...names].filter((n) => n.endsWith('.ts')).map((n) => `${folder}/${n}`);
+      const extra = [...names].filter((n) => (this.#l.readOnly ? readName(n) !== null : n.endsWith('.ts'))).map((n) => `${folder}/${n}`);
       if (extra.length) unknown += extra.length - await recordings.countDocuments({ ...here, relPath: { $in: extra } });
     }
     // The disk may have been unplugged during the pass.
     await this.#busy(this.#place.verify(false));
     this.#unknown = unknown;
-    if (back.length) await recordings.updateMany({ _id: { $in: back } }, { $set: { state: 'stored' }, $unset: { missingSince: '' } });
+    if (back.length) await recordings.updateMany({ _id: { $in: back } }, { $set: { state: 'stored', ...(this.#l.readOnly ? { unchecked: true } : {}) }, $unset: { missingSince: '' } });
     const result = { checked, missing: gone.length, returned: back.length, unknown, unclear };
     const confirmed = this.#confirmed;
     this.#confirmed = null;
     this.#last = { at: Date.now(), ...result };
     // Only exactly what was shown counts as confirmed. If more is missing now, somebody must look again.
-    if (gone.length > checked * MAX_MISSING && !(confirmed && gone.every((e) => confirmed.has(String(e._id))))) {
+    // No new files come into a folder of the old system, so a cleanup tool empties it. It begins with the oldest ones.
+    const emptied = this.#l.readOnly && oldestLeft < Infinity && gone.every((e) => e.startUtc.getTime() < oldestLeft + DAY);
+    if (gone.length > checked * MAX_MISSING && !emptied && !(confirmed && gone.every((e) => confirmed.has(String(e._id))))) {
       if (!this.#tooMany) this.#log.error(result, `far too many files of "${this.#l.name}" are missing at once, nothing was marked`);
       this.#tooMany = { ...result, token: randomUUID(), ids: new Set(gone.map((e) => String(e._id))) };
       return;
@@ -306,7 +356,7 @@ export class Location extends EventEmitter {
     let marked = 0;
     await pool(gone, COPIES, async (e) => {
       if (await this.#busy(this.#place.size(e.relPath)) !== null) return;
-      marked += (await recordings.updateOne({ _id: e._id, state: 'stored' }, { $set: { state: 'missing', missingSince: new Date() } })).modifiedCount;
+      marked += (await recordings.updateOne({ _id: e._id, state: e.state }, { $set: { state: 'missing', missingSince: new Date() } })).modifiedCount;
     });
     this.#log.info({ ...result, marked }, `"${this.#l.name}" was compared with the database`);
     const { missingEntryDays } = this.#config.storage;

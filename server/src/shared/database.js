@@ -48,6 +48,8 @@ export class Database {
   /** Every version of the cameras, storage folders and settings. */
   get changes() { return this.#db().collection('changes'); }
   get alerts() { return this.#db().collection('alerts'); }
+  /** What the takeover of the old system added, so that it can be taken back. */
+  get takeovers() { return this.#db().collection('takeovers'); }
   get throttle() { return this.#db().collection('throttle'); }
 
   /** Fails when the database can't be used. */
@@ -60,6 +62,7 @@ export class Database {
       { key: { locationId: 1, state: 1, endUtc: 1, size: 1 } },
       { key: { locationId: 1, folder: 1 } },
       { key: { work: 1, startUtc: 1 }, partialFilterExpression: { work: true } },
+      { key: { locationId: 1, unchecked: 1, _id: 1 }, partialFilterExpression: { unchecked: true } },
       { key: { missingSince: 1 }, partialFilterExpression: { state: 'missing' } },
     ]);
     await this.changes.createIndex({ kind: 1, _id: -1 });

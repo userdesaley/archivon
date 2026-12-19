@@ -32,7 +32,7 @@ export function deviceRoutes(c, { change, read, versions }) {
     if (!Array.isArray(after) || !after.some(own) || foreign(after) !== foreign(before)) throw new SaveError(400, 'mistakes', [{ field: 'groups', code: 'own' }]);
   }
   async function checkLocation(id) {
-    if (id !== undefined && !(await documents.read('locations')).value.some((l) => l.id === id)) throw new SaveError(400, 'mistakes', [{ field: 'location', code: 'invalid' }]);
+    if (id !== undefined && !(await documents.read('locations')).value.some((l) => l.id === id && !l.readOnly)) throw new SaveError(400, 'mistakes', [{ field: 'location', code: 'invalid' }]);
   }
   /**
    * Separates what is secret from what goes into the camera file. `password` is undefined when nobody typed one.
@@ -79,7 +79,7 @@ export function deviceRoutes(c, { change, read, versions }) {
       const states = new Map(statusFor(user, c.getState()).recording.cameras.map((x) => [x.id, x]));
       return {
         version, broken, cameras: seen.map((x) => { const s = states.get(x.id); return { ...x, ...(isUrlType(x.protocol) ? { hasPassword: hasPassword(x) } : {}), status: s ? { state: s.state, cause: s.cause } : { state: 'unknown', cause: null } }; }),
-        groups: user.groups ?? groupsOf(value), cards: networkCards(), folders: folders.value.map(({ id, name, default: d }) => ({ id, name, default: d })),
+        groups: user.groups ?? groupsOf(value), cards: networkCards(), folders: folders.value.filter((l) => !l.readOnly).map(({ id, name, default: d }) => ({ id, name, default: d })),
       };
     }),
     change('/api/sources/save', 'sources.manage', async ({ camera, version, password }, who) => {
@@ -194,10 +194,11 @@ export function deviceRoutes(c, { change, read, versions }) {
         const before = folder.id ? list.find((l) => l.id === id) : null;
         if (folder.id && !before) throw notFound();
         // There is always exactly one default folder. Another one becomes it by being chosen, not by taking it away here.
-        const standard = folder.default === true || !list.length || before?.default === true;
+        const readOnly = before?.readOnly === true;                // set only by the takeover command, and it stays
+        const standard = !readOnly && (folder.default === true || !list.some((l) => !l.readOnly) || before?.default === true);
         if (standard) for (const l of list) l.default = false;
         index = before ? list.indexOf(before) : list.length;
-        list[index] = { ...folder, id, default: standard };
+        list[index] = { ...folder, id, default: standard, readOnly: readOnly || undefined };
         return list;
       }, who));
       await accounts.audit({ ...who, action: 'locations-changed', detail: { folder: String(folder.name) } });
@@ -208,7 +209,7 @@ export function deviceRoutes(c, { change, read, versions }) {
       await documents.save('locations', version, (list) => {
         gone = list.find((l) => l.id === id);
         if (!gone) throw notFound();
-        if (gone.default && list.length > 1) throw new SaveError(400, 'default-stays');
+        if (gone.default && list.filter((l) => !l.readOnly).length > 1) throw new SaveError(400, 'default-stays');
         return list.filter((l) => l !== gone);
       }, who);
       await accounts.audit({ ...who, action: 'locations-changed', detail: { folder: gone.name, removed: true } });
@@ -222,7 +223,7 @@ export function deviceRoutes(c, { change, read, versions }) {
         if (e instanceof SaveError && e.issues) e.issues = e.issues.filter((i) => i.index === others.length).map(({ field, code }) => ({ field, code }));
         throw e;
       }
-      return ask('mover', 'check-folder', { root: folder.root, id: folder.id }, 30_000);
+      return ask('mover', 'check-folder', { root: folder.root, id: folder.id, readOnly: value.some((l) => l.id === id && l.readOnly) }, 30_000);
     }),
     change('/api/locations/compare', 'storage.manage', async ({ id }) => { await folderNow(id); return ask('mover', 'compare', { id }); }),
     change('/api/locations/confirm-missing', 'storage.manage', async ({ id, token }, who) => {

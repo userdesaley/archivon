@@ -2,7 +2,7 @@
 // The pictures carry their own time, so the test sees whether the shown time is true.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { promisify } from 'node:util';
@@ -46,7 +46,6 @@ describe('real browsers', () => {
     cleanup(suite, () => db.close());
     const config = parseConfig(JSON.stringify(settings()), path.join(dir, 'app.json'));
     const root = path.join(dir, 'recordings');
-    const { mkdirSync, writeFileSync } = await import('node:fs');
     mkdirSync(path.join(dir, 'state'));
     writeFileSync(path.join(dir, 'state', 'locations.last-good.json'), JSON.stringify([{ id: FOLDER, name: 'Main', root, default: true }]));
     const gate = camera(5000, { slug: 'gate', name: 'שער צפוני' });
@@ -58,6 +57,19 @@ describe('real browsers', () => {
       const file = path.join(root, `newer-${i}.ts`);
       await promisify(execFile)('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25', '-t', '20', '-c:v', codec, '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '50', '-f', 'mpegts', file], { windowsHide: true });
       await db.recordings.insertOne({ origin: `newer/${i}`, sourceId: 'newer', slug: 'newer', state: 'stored', startUtc: new Date(T0 + i * 20_000), endUtc: new Date(T0 + (i + 1) * 20_000), durationMs: 20_000, size: statSync(file).size, enteredAt: new Date(T0), video: { codec: i ? 'h264' : 'hevc', width: 320, height: 180, fps: 25 }, hasAudio: false, locationId: FOLDER, folder: '', relPath: `newer-${i}.ts` });
+    }
+    // The same hour again, as if the old system had recorded the first 15 minutes of it as MP4.
+    await db.sources.insertOne({ _id: 'older', slug: 'older', name: 'Older', groups: [] });
+    for (const { _id, ...e } of await db.recordings.find({ sourceId: gate.id, startUtc: { $lt: new Date(T0 + 30 * 60_000) } }).toArray()) {
+      void _id;
+      const old = e.startUtc.getTime() < T0 + 15 * 60_000;
+      const relPath = old ? `older/${e.startUtc.getTime()}.mp4` : e.relPath && `older/${e.startUtc.getTime()}.ts`;
+      if (e.relPath) {
+        const [from, to] = [path.join(root, e.relPath), path.join(root, relPath)];
+        mkdirSync(path.dirname(to), { recursive: true });
+        if (existsSync(from)) { if (old) await promisify(execFile)('ffmpeg', ['-v', 'error', '-i', from, '-c', 'copy', to], { windowsHide: true }).catch(() => copyFileSync(from, to)); else copyFileSync(from, to); }
+      }
+      await db.recordings.insertOne({ ...e, sourceId: 'older', origin: `older/${e.origin}`, ...(relPath ? { relPath } : {}), ...(old ? { container: 'mp4' } : {}) });
     }
     const accounts = new Accounts(db);
     await accounts.addUser({ username: 'admin', password: PASSWORD, role: 'administrator' });
@@ -96,7 +108,7 @@ describe('real browsers', () => {
 
       await t.test('a camera is found with the keyboard, and the search starts playing', async () => {
         await b.evaluate('document.activeElement.blur()');
-        await b.until('the cameras', "document.querySelectorAll('#camera-list li').length === 42");
+        await b.until('the cameras', "document.querySelectorAll('#camera-list li').length === 43");
         await b.key('/');
         await b.type('Camera 17');
         await b.until('the list', "document.querySelectorAll('#camera-list li').length === 1");
@@ -192,6 +204,23 @@ describe('real browsers', () => {
         if (!plays) assert.match(await b.evaluate("document.querySelector('.caption bdi.mono').textContent"), /20:00:2\d$/);
         assert.equal(await b.evaluate("document.querySelectorAll('.span.damaged').length"), 0);
         t.diagnostic(`${name}: H.265 is ${plays ? 'played' : 'not played'}`);
+      });
+
+      await t.test('old MP4 recordings play like new ones, and the change from one to the other', async () => {
+        await b.go(`${c.url}playback?camera=older&from=${new Date(T0).toISOString()}&to=${new Date(T0 + 30 * 60_000).toISOString()}`);
+        await b.until('the page', "!!document.querySelector('.caption bdi.mono') && document.querySelector('video').readyState >= 2");
+        await b.evaluate("document.querySelector('video').play().then(() => 1, () => 0)");
+        const go = async (minute) => {
+          await b.evaluate(`(() => { const v = document.querySelector('.view'); const r = v.firstElementChild.getBoundingClientRect(); const o = { clientX: r.left + r.width * ${minute} / 30, clientY: r.top + 40, pointerId: 1, button: 0, bubbles: true }; v.setPointerCapture = () => {}; for (const n of ['pointerdown', 'pointerup']) v.dispatchEvent(new PointerEvent(n, o)); })()`);
+          await waitFor(`minute ${minute}`, async () => { const r = await look().catch(() => null); return r && r.screen >= minute - 0.05 && r.screen < minute + 1 && Math.abs(r.picture - r.screen) * 60 < 1.6; }, 20_000);
+        };
+        for (const [minute, r] of [[0.2, 1], [4.5, 4], [8.2, 8], [14.6, 2]]) {
+          await go(minute); await rate(r);
+          const begin = Date.now();
+          while (Date.now() - begin < 4000) { await wait(250); same(await look(), 0.8 + r * 0.6, `at ${r}×`); }
+          await rate(1);
+        }
+        await waitFor('a new recording after the old ones', async () => (await look()).screen > 15.05, 60_000);
       });
 
       await t.test('signing out closes everything', async () => {

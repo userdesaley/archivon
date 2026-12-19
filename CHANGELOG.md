@@ -19,6 +19,8 @@
 - The camera's answer is named: wrong password, too many connections, unknown stream, certificate, or a kind of video that can't be recorded.
 - Alerts on the screen: problems that last are listed until somebody checks them off. The rules can be changed, and alerts can be paused.
 - Playback in the browser: search, a timeline that shows gaps, damaged and deleted files, speeds from 0.5× to 16×, and keyboard shortcuts.
+- A command that takes over cameras, users and MP4 recordings of an older system, with a report first and an undo. Old recordings play on the same timeline, and their files stay as they are.
+- A password can be good for one sign-in, after which a new one must be chosen.
 - Fixed: when Archivon started before MongoDB, files were not entered until the next start.
 - Fixed: on a very busy computer a part could be ended as frozen while it was still starting.
 - Fixed: saving a small file could fail while another program was reading it.

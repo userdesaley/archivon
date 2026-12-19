@@ -66,6 +66,8 @@ export function createApp({ basePath, accounts, db, config, getState, ask, log, 
         if (!accounts) throw new Refusal(503, 'database');
         req.user = await accounts.session(tokenOf(req));
         if (!req.user) throw new Refusal(401, 'sign-in');
+        // The old password was only good for coming in. Until there is a new one, nothing else is possible.
+        if (req.user.mustChange && !['/api/me', '/api/password', '/api/sign-out'].includes(where)) throw new Refusal(403, 'password-change');
         if (access !== 'signed-in' && !req.user.permissions.includes(access)) throw new Refusal(403, 'not-allowed');
       }
       await handle(req, res);

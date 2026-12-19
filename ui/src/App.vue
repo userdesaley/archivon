@@ -7,6 +7,7 @@ import CameraPage from './pages/CameraPage.vue';
 import CamerasPage from './pages/CamerasPage.vue';
 import DiagnosticsPage from './pages/DiagnosticsPage.vue';
 import LoginPage from './pages/LoginPage.vue';
+import NewPasswordPage from './pages/NewPasswordPage.vue';
 import OverviewPage from './pages/OverviewPage.vue';
 import PlaybackPage from './pages/PlaybackPage.vue';
 import RolesPage from './pages/RolesPage.vue';
@@ -38,7 +39,7 @@ function open(p) { menu.value = false; go(p.id); }
 
 onMounted(findSession);
 let counting;
-watch(() => session.user?.id, (id) => { clearInterval(counting); if (id) { countAlerts(); counting = setInterval(countAlerts, 15_000); } });
+watch(() => session.user?.id, (id) => { clearInterval(counting); if (id && !session.user.mustChange) { countAlerts(); counting = setInterval(countAlerts, 15_000); } });
 onBeforeUnmount(() => clearInterval(counting));
 watchEffect(() => {
   const title = session.user && page.value ? t(`page.${page.value.id}`) : t('login.title');
@@ -50,6 +51,7 @@ async function leave() { try { await signOut(); } catch { session.user = null; }
 <template>
   <div v-if="!session.ready" class="loading" aria-busy="true"></div>
   <LoginPage v-else-if="!session.user" />
+  <NewPasswordPage v-else-if="session.user.mustChange" />
   <div v-else class="shell">
     <header class="side">
       <p class="brand"><img :src="`${linkTo('')}logo?v=${logoVersion}`" alt="" width="36" height="36"><span>{{ productName }}</span></p>

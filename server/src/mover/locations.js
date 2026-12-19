@@ -7,6 +7,8 @@ const schema = z.strictObject({
   name: z.string().trim().min(1).max(80),
   root: z.string().max(200).regex(/^(?:[A-Za-z]:[\\/]|\\\\[^\\/?.][^\\/]*\\[^\\/]+)/, { error: 'must be a complete folder, such as D:\\Recordings or \\\\server\\share' }).transform((p) => path.win32.resolve(p)), // clean-ok: a made-up share
   default: z.boolean().default(false),
+  // Recordings of the old system. Archivon reads them there, and never writes into this folder.
+  readOnly: z.literal(true).optional(),
   cleanupDays: z.int().min(1).max(3650).optional(),             // only for display: how long the owner's own cleanup tool keeps files
 });
 
@@ -24,6 +26,7 @@ export function parseLocations(json, workDir) {
     if (overlap(l.root, workDir)) mistake(i, 'root', 'overlap', 'root: may not be inside or around the working folder of Archivon');
   });
   const defaults = list.filter((l) => l.default).length;
-  if (list.length && defaults !== 1) mistake(null, 'default', 'one-default', `default: exactly one folder needs "default": true, but ${defaults} have it`);
+  list.forEach((l, i) => { if (l.readOnly && l.default) mistake(i, 'default', 'invalid', 'default: a read-only folder can\'t be the default'); });
+  if (list.some((l) => !l.readOnly) && defaults !== 1) mistake(null, 'default', 'one-default', `default: exactly one folder needs "default": true, but ${defaults} have it`);
   return finish();
 }

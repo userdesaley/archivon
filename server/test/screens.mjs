@@ -174,6 +174,30 @@ describe('administration in real browsers', () => {
         assert.equal(await b.evaluate(`${row('admin')}.querySelector('button').disabled`), true);
       });
 
+      await t.test('a given password is good for one sign-in, and then a new one must be chosen', async () => {
+        const send = (p, body) => b.evaluate(`fetch('${p}', { method: 'POST', headers: { 'content-type': 'application/json', 'x-archivon': '1' }, body: ${q(JSON.stringify(body))} }).then((r) => r.status)`);
+        const login = async (password) => {
+          await b.go(c.app.url);
+          await b.until('the login', "!!document.querySelector('input[name=username]:not(.unseen)')");
+          await fill('input[name=username]', `dana-${tag}`); await fill('input[name=password]', password);
+          await b.evaluate("document.querySelector('.login .primary').click()");
+        };
+        await send('api/sign-out', {});
+        await login(ADMIN.password);
+        await b.until('the demand', "document.querySelector('.login h2')?.textContent === 'Choose a new password' && !document.querySelector('nav')");
+        await b.go(`${c.app.url}cameras`);
+        await b.until('the demand on every address', "document.querySelector('.login h2')?.textContent === 'Choose a new password'");
+        const choose = async (after, again = after) => { for (const [n, v] of Object.entries({ before: ADMIN.password, after, again })) await fill(`input[name=${n}]`, v); await b.evaluate("document.querySelector('.login form').requestSubmit()"); };
+        await choose(ADMIN.password);
+        await b.until('the refusal', "document.querySelector('.login .notice')?.textContent.includes('same as the old one')");
+        await choose(`my own word ${tag}`);
+        await b.until('the login', "!!document.querySelector('input[name=password]')");
+        await login(`my own word ${tag}`);
+        await b.until('the page', "!!document.querySelector('.search')");
+        await send('api/sign-out', {});
+        await send('api/sign-in', ADMIN);
+      });
+
       await t.test('settings count, and the name changes everywhere at once', async () => {
         await open('settings');
         await shows('General settings');

@@ -173,6 +173,21 @@ A file is called, for example, `gate-north\2026-12-18\gate-north_20261218T213000
 
 **If you use a cleanup tool:** let it work in the storage folder, never in the working folder, and include `.ts` files. Archivon compares the folder with its database every 6 hours and marks what is gone. It marks nothing when the folder can't be reached, when the file `.nvr-location` in it is missing or wrong, or when more than 20 % is missing at once. If that was on purpose, confirm it on the storage screen.
 
+## Take over an older recording system
+
+Archivon can take over the data of the system it replaces: cameras from `streams.json`, users from `users.json`, and MP4 recordings named like `gate_20260715_080000.mp4` in one folder for each camera. The old system is only read. Nothing in it is written, moved or deleted.
+
+```
+npm run takeover -- --recordings D:\OldArchive --streams C:\copy\streams.json --users C:\copy\users.json
+```
+
+This only looks, and writes a report into `reports/` in the data folder. Read it, then run the same again with `--apply`. Archivon must be running, because the command needs its database. `--undo` removes what was taken over.
+
+- **Recordings** can be watched at once. Archivon then measures them one by one, which can take hours. The times come from the files: the moment in which Windows last changed a file, checked against its name. If somebody copied the files without keeping that moment, the name counts, read as Israel time.
+- **Cameras** are added switched off. One with the same address and port as a camera in Archivon is linked to it.
+- **Users** keep their password for one sign-in and must then choose a new one. Who still has a standard password is not taken over.
+- The command can be stopped and run again. Nothing is entered twice.
+
 ## Settings
 
 `app.json` in the data folder. See [config/app.example.json](config/app.example.json). What is changed on the settings screen is kept in `settings.json` and counts before `app.json`. The address, port, database and program folders can be set only in `app.json`.
@@ -197,6 +212,7 @@ A file is called, for example, `gate-north\2026-12-18\gate-north_20261218T213000
 | `npm test` | Runs all tests, in about three minutes. They start small databases of their own. Use PowerShell or Command Prompt: some terminals block Ctrl+C, and one check is then skipped |
 | `node test/soak.mjs 30 10` | Records 30 made-up cameras for 10 minutes, checks that nothing is missing in the storage folder, and measures the load |
 | `npm run test:browsers` | Signs in, searches, plays and uses every screen in a hidden Chrome window, in about four minutes. `BROWSERS=Edge,Firefox` chooses others |
+| `node test/soak.mjs 30 5 0 old` | The same while 3000 files of an older system are taken over |
 | `node test/soak.mjs 30 5 0 mixed` | The same with cameras of all types, while others have a wrong password or come and go |
 | `node test/soak.mjs 30 5 25 changes` | The same with 25 viewers, while other cameras are added, changed and removed |
 | `npm run lint` | Looks for mistakes in the code |

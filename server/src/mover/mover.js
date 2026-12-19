@@ -35,7 +35,7 @@ export class Mover extends EventEmitter {
     this.#reconcile();
     this.#every(this.#timing.listMs, async () => {
       try { await this.#list.check(); } catch (e) { this.#log.error(e, 'the list of storage folders could not be read'); }
-      this.#problem('no-location', !this.#list.items.length);
+      this.#problem('no-location', !this.#list.items.some((l) => !l.readOnly));
     });
     this.#every(this.#timing.statusMs, () => {
       for (const { location } of this.#locations.values()) {
@@ -58,10 +58,10 @@ export class Mover extends EventEmitter {
   status() { return { problems: [...this.#problems], locations: [...this.#locations.values()].map(({ location }) => location.status()) }; }
 
   /** Whether a folder could be used. A dead server takes long to answer, so only a few at a time. */
-  async tryFolder({ root, id }) {
+  async tryFolder({ root, id, readOnly }) {
     if (this.#trying >= 3) throw new AskError('busy');
     this.#trying += 1;
-    try { return await tryFolder(root, { id, installation: this.#installation }); } finally { this.#trying -= 1; }
+    try { return await tryFolder(root, { id, installation: this.#installation, readOnly }); } finally { this.#trying -= 1; }
   }
 
   #location(id) {

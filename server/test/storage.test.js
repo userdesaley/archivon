@@ -410,8 +410,9 @@ describe('indexing and storage', { concurrency: 5 }, () => {
     c.put(0, { slug: 'yard' });
     for (let i = 0; i < 20; i += 1) c.put(i);
     await c.go();
-    await c.stored(20, 15_000);                                  // Windows needs 21 s to notice that the server is gone
-    assert.equal(c.place(OTHER).state, 'unknown');
+    // Windows needs 21 s to notice that the server is gone. For a while afterwards it remembers that, and answers at once.
+    await c.stored(20, 15_000);
+    assert.ok(['unknown', 'unreachable'].includes(c.place(OTHER).state), c.place(OTHER).state);
     await waitFor('the state', () => c.place(OTHER).state === 'unreachable', 40_000);
     assert.equal(recordings(c.work).length, 1);
   });
