@@ -7,9 +7,11 @@ let parts = [];
 const reports = {};                                              // the last report of each part, and when it came
 let server;
 let db = null;
+let accounts = null;
 
 runWorker({
   name: 'web',
+  onSettings: (config) => accounts?.setRules(config.access),
   onStatus: (status) => { parts = status; },
   onEvent(name, data) {
     if (['cameras', 'indexing', 'storage'].includes(name)) reports[name] = { ...data, at: Date.now() };
@@ -17,7 +19,7 @@ runWorker({
   async start({ config, log }) {
     const { host, port, basePath } = config.web;
     db = config.database.uri ? new Database(config.database.uri) : null;
-    const accounts = db ? new Accounts(db, config.access) : null;
+    accounts = db ? new Accounts(db, config.access) : null;
     const app = createApp({ basePath, accounts, db, config, getState: () => ({ parts, reports }), log });
     try {
       server = await new Promise((resolve, reject) => {

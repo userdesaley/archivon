@@ -1,6 +1,6 @@
 import { open, rename } from 'node:fs/promises';
 
-/** Writes a small file completely or not at all, also when the program is killed or the power fails. */
+/** Writes a small file (text or bytes) completely or not at all, also when the program is killed or the power fails. */
 export async function writeWhole(file, text) {
   const handle = await open(`${file}.new`, 'w');
   try {

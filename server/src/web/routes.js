@@ -1,19 +1,16 @@
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import express from 'express';
 import { pipeline } from 'node:stream/promises';
-import { BRAND_DIR } from '../shared/paths.js';
+import { adminRoutes } from './admin-routes.js';
 import { liveStatus } from './live.js';
 import { Files, readRangeHeader } from './files.js';
 import { playlist, readRange, Recordings } from './recordings.js';
 import { statusFor } from './status.js';
 
-const json = express.json({ limit: '10kb' });
+const json = express.json({ limit: '200kb' });
 const body = (req, res) => new Promise((resolve, reject) => { json(req, res, (e) => (e ? reject(e) : resolve(req.body ?? {}))); });
 
 /** All addresses with data. `access` is 'public', 'signed-in', or the permission that is needed. */
 export function routes(c) {
-  const brand = JSON.parse(readFileSync(path.join(BRAND_DIR, 'brand.json'), 'utf8'));
   const live = liveStatus(c);
   const recordings = new Recordings(c.db);
   const files = new Files({
@@ -41,7 +38,7 @@ export function routes(c) {
   }
   return [
     { method: 'get', path: '/health', access: 'public', handle: (req, res) => { res.json({ status: 'running' }); } },
-    { method: 'get', path: '/api/brand', access: 'public', handle: (req, res) => { res.json({ name: brand.name }); } },
+    { method: 'get', path: '/api/brand', access: 'public', handle: (req, res) => { const { name, logo } = c.brand.get(); res.json({ name, logo }); } },
 
     { method: 'post', path: '/api/sign-in', access: 'public', async handle(req, res) {
       const { username, password } = await body(req, res);
@@ -95,5 +92,6 @@ export function routes(c) {
 
     { method: 'get', path: '/api/status', access: 'health.view', handle: (req, res) => { res.json(statusFor(req.user, c.getState())); } },
     { method: 'get', path: '/api/status/live', access: 'health.view', handle: live },
+    ...adminRoutes(c, body),
   ];
 }

@@ -1,4 +1,5 @@
-import { openLog } from './logger.js';
+import { openLog, setLogLevel } from './logger.js';
+import { LiveSettings } from './settings.js';
 
 /**
  * Runs one part of Archivon as a child of the supervisor.
@@ -11,9 +12,11 @@ import { openLog } from './logger.js';
  * worker is down, so it must never be the only record of something.
  * `onInterrupt` runs at Ctrl+C, before the supervisor says anything, because child programs get that key too.
  *
- * @param {{name: string, start?: Function, stop?: Function, onStatus?: Function, onEvent?: Function, onInterrupt?: Function}} part
+ * `config` changes by itself when an administrator changes a setting. `onSettings` runs then.
+ *
+ * @param {{name: string, start?: Function, stop?: Function, onStatus?: Function, onEvent?: Function, onInterrupt?: Function, onSettings?: Function}} part
  */
-export function runWorker({ name, start, stop, onStatus, onEvent, onInterrupt }) {
+export function runWorker({ name, start, stop, onStatus, onEvent, onInterrupt, onSettings }) {
   if (!process.send) {
     console.error(`The ${name} is started by the supervisor. Run "npm run dev" instead.`);
     process.exit(1);
@@ -61,6 +64,8 @@ export function runWorker({ name, start, stop, onStatus, onEvent, onInterrupt })
   process.on('message', async (msg) => {
     if (msg.type === 'init') {
       ({ log, close } = await openLog(msg.config, name));
+      const settings = new LiveSettings({ config: msg.config, log, onChange: (c) => { setLogLevel(c.logs.level); onSettings?.(c); } });
+      await settings.start();
       await start?.({ config: msg.config, log, tell });
       if (stopping) return;
       heartbeat = setInterval(() => send({ type: 'alive' }), msg.heartbeatMs);

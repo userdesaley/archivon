@@ -45,6 +45,8 @@ export class Database {
   get roles() { return this.#db().collection('roles'); }
   get sessions() { return this.#db().collection('sessions'); }
   get audit() { return this.#db().collection('audit'); }
+  /** Every version of the cameras, storage folders and settings. */
+  get changes() { return this.#db().collection('changes'); }
   get throttle() { return this.#db().collection('throttle'); }
 
   /** Fails when the database can't be used. */
@@ -59,6 +61,7 @@ export class Database {
       { key: { work: 1, startUtc: 1 }, partialFilterExpression: { work: true } },
       { key: { missingSince: 1 }, partialFilterExpression: { state: 'missing' } },
     ]);
+    await this.changes.createIndex({ kind: 1, _id: -1 });
     this.#prepared = true;
   }
 

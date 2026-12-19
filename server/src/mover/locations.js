@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { ListError, readList } from '../shared/list-file.js';
+import { readList } from '../shared/list-file.js';
 
 const schema = z.strictObject({
   id: z.uuid({ error: 'must be a UUID' }),
@@ -15,17 +15,15 @@ const overlap = (a, b) => inside(a, b) || inside(b, a);
 
 /** Reads the list of storage folders. `workDir` may not be in one of them, because cleanup tools work there. */
 export function parseLocations(json, workDir) {
-  const { list, label } = readList(json, schema, 'folder', (raw) => raw?.name);
-  const lines = [];
+  const { list, label, mistake, finish } = readList(json, schema, 'folder', (raw) => raw?.name);
   list.forEach((l, i) => {
     for (let k = 0; k < i; k += 1) {
-      if (list[k].id.toLowerCase() === l.id.toLowerCase()) lines.push(`${label(i)}: id: already used by ${label(k)}`);
-      if (overlap(list[k].root, l.root)) lines.push(`${label(i)}: root: is the same folder as, or inside, or around ${label(k)}`);
+      if (list[k].id.toLowerCase() === l.id.toLowerCase()) mistake(i, 'id', 'duplicate', `id: already used by ${label(k)}`);
+      if (overlap(list[k].root, l.root)) mistake(i, 'root', 'overlap', `root: is the same folder as, or inside, or around ${label(k)}`);
     }
-    if (overlap(l.root, workDir)) lines.push(`${label(i)}: root: may not be inside or around the working folder of Archivon`);
+    if (overlap(l.root, workDir)) mistake(i, 'root', 'overlap', 'root: may not be inside or around the working folder of Archivon');
   });
   const defaults = list.filter((l) => l.default).length;
-  if (list.length && defaults !== 1) lines.push(`default: exactly one folder needs "default": true, but ${defaults} have it`);
-  if (lines.length) throw new ListError(lines);
-  return list;
+  if (list.length && defaults !== 1) mistake(null, 'default', 'one-default', `default: exactly one folder needs "default": true, but ${defaults} have it`);
+  return finish();
 }

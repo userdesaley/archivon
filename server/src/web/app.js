@@ -2,13 +2,15 @@ import path from 'node:path';
 import express from 'express';
 import { AccountError } from '../shared/accounts.js';
 import { isDatabaseError } from '../shared/database.js';
-import { BRAND_DIR, ROOT } from '../shared/paths.js';
+import { ROOT } from '../shared/paths.js';
+import { Brand } from './brand.js';
+import { Documents, SaveError } from './documents.js';
 import { FileError } from './files.js';
 import { routes } from './routes.js';
 
 export const PUBLIC_DIR = path.join(ROOT, 'server', 'public');
 const CSP = [
-  "default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self'", "font-src 'self'", "connect-src 'self'",
+  "default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self' blob:", "font-src 'self'", "connect-src 'self'",
   "media-src 'self' blob:", "worker-src 'self'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
 ].join('; ');
 const COOKIE = 'archivon_sid';
@@ -32,8 +34,9 @@ export function createApp({ basePath, accounts, db, config, getState, log, fileT
     next();
   });
 
+  const brand = new Brand(config.dataDir);
   const context = {
-    accounts, db, config, getState, log, fileTiming,
+    brand, documents: db ? new Documents({ db, config }) : null, accounts, db, config, getState, log, fileTiming,
     ip: (req) => req.socket.remoteAddress ?? '',
     token: tokenOf,
     setCookie(res, token) {
@@ -61,7 +64,12 @@ export function createApp({ basePath, accounts, db, config, getState, log, fileT
     });
   }
   site.use('/api', () => { throw new Refusal(404, 'not-found'); });
-  site.get('/logo.svg', (req, res) => res.sendFile('logo.svg', { root: BRAND_DIR }));
+  site.get('/logo', (req, res) => {
+    const { type, file } = brand.logo();
+    // Opened on its own, not even a forgotten script in it could run.
+    res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    res.sendFile(file, { headers: { 'Content-Type': type }, dotfiles: 'allow', cacheControl: false });
+  });
   site.use(express.static(PUBLIC_DIR, { cacheControl: false }));
   // The addresses of screens, such as /playback, all show the same page.
   site.get(/^\/[a-z-]*$/, (req, res) => res.sendFile('index.html', { root: PUBLIC_DIR }));
@@ -73,10 +81,11 @@ export function createApp({ basePath, accounts, db, config, getState, log, fileT
     if (res.headersSent) { res.destroy(); return; }
     let status = 500;
     let body = { error: 'failed' };
-    if (err instanceof Refusal || err instanceof FileError) [status, body] = [err.status, { error: err.code }];
-    else if (err instanceof AccountError) [status, body] = [err.code === 'too-many-tries' ? 429 : 400, { error: err.code, waitS: err.waitS }];
+    if (err instanceof SaveError) [status, body] = [err.status, { error: err.code, issues: err.issues }];
+    else if (err instanceof Refusal || err instanceof FileError) [status, body] = [err.status, { error: err.code }];
+    else if (err instanceof AccountError) [status, body] = [{ 'too-many-tries': 429, 'not-allowed': 403, 'more-than-own': 403 }[err.code] ?? 400, { error: err.code, waitS: err.waitS }];
     else if (isDatabaseError(err)) [status, body] = [503, { error: 'database' }];
-    else if (err.status >= 400 && err.status < 500) [status, body] = [err.status, { error: 'bad-request' }];
+    else if (err.status >= 400 && err.status < 500) [status, body] = [err.status, { error: err.status === 413 ? 'too-large' : 'bad-request' }];
     else log.error(err, 'request failed');
     res.status(status).json(body);
   });

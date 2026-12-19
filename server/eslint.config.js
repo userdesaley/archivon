@@ -7,7 +7,7 @@ const rules = {
   'no-this-before-super': 'error', 'no-unused-private-class-members': 'error',
 };
 const names = (list) => Object.fromEntries(list.split(' ').map((n) => [n, 'readonly']));
-const common = 'console setTimeout clearTimeout setInterval clearInterval fetch AbortController AbortSignal URL performance WebSocket';
+const common = 'console setTimeout clearTimeout setInterval clearInterval fetch AbortController AbortSignal URL performance WebSocket structuredClone';
 
 export default [
   { files: ['**/*.js', '**/*.mjs'], languageOptions: { globals: names(`${common} process Buffer`) }, rules },

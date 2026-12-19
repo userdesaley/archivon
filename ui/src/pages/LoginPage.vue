@@ -1,7 +1,7 @@
 <script setup>
 import { ref } from 'vue';
 import { Languages } from '@lucide/vue';
-import { findSession, linkTo, productName, session, signIn, switchLanguage, t } from '../lib/store.js';
+import { findSession, linkTo, logoVersion, productName, session, signIn, switchLanguage, t } from '../lib/store.js';
 
 const username = ref('');
 const password = ref('');
@@ -24,7 +24,7 @@ async function submit() {
 <template>
   <main class="login">
     <form @submit.prevent="submit">
-      <img :src="`${linkTo('')}logo.svg`" alt="" width="64" height="64">
+      <img :src="`${linkTo('')}logo?v=${logoVersion}`" alt="" width="64" height="64">
       <h1>{{ productName || t('login.title') }}</h1>
       <p v-if="session.problem" class="notice bad" role="alert">{{ t(`error.${session.problem}`) }} <button type="button" class="link" @click="findSession">{{ t('action.again') }}</button></p>
       <label>{{ t('login.username') }}<input v-model="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required dir="auto" autofocus></label>

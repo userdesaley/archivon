@@ -5,6 +5,10 @@ import roll from 'pino-roll';
 import { mask } from './mask.js';
 import { SLUG } from './paths.js';
 
+const open = new Set();
+/** Changes how much is written, for every log this program has open. */
+export function setLogLevel(level) { for (const log of open) log.level = level; }
+
 /**
  * Opens the log of one part: <dataDir>/logs/archivon-<part>.<n>.log
  * The oldest files of the same part are removed. Nothing else in the folder is touched.
@@ -40,8 +44,10 @@ export async function openLog(config, part) {
       },
     },
   }, stream);
+  open.add(log);
 
   const close = () => {
+    open.delete(log);
     try { stream.flushSync(); } catch { /* the disk may be full or the file already closed */ }
   };
   return { log, close };

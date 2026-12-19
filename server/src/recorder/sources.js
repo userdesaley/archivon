@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ListError, readList } from '../shared/list-file.js';
+import { readList } from '../shared/list-file.js';
 
 /** Time without data after which FFmpeg gives up and the camera is tried again. */
 export const PRESETS = { lan: { limitS: 5 }, wan: { limitS: 15 } };
@@ -41,18 +41,16 @@ const schema = z.discriminatedUnion('protocol', [
 
 /** Reads the camera file. `before` is the list in use, because a slug may never change. */
 export function parseSources(json, before = []) {
-  const { list, label } = readList(json, schema, 'camera', (raw) => raw?.slug);
-  const lines = [];
+  const { list, label, mistake, finish } = readList(json, schema, 'camera', (raw) => raw?.slug);
   const seen = new Map();
   list.forEach((s, i) => {
     for (const [what, key] of [['id', s.id.toLowerCase()], ['slug', s.slug], ['address and port', `${s.address}:${s.port}`]]) {
       const other = seen.get(`${what} ${key}`);
-      if (other !== undefined) lines.push(`${label(i)}: ${what}: already used by ${label(other)}`);
+      if (other !== undefined) mistake(i, what === 'address and port' ? 'port' : what, 'duplicate', `${what}: already used by ${label(other)}`);
       else seen.set(`${what} ${key}`, i);
     }
     const old = before.find((b) => b.id === s.id);
-    if (old && old.slug !== s.slug) lines.push(`${label(i)}: slug: can't change, because the recordings are in the folder "${old.slug}"`);
+    if (old && old.slug !== s.slug) mistake(i, 'slug', 'fixed', `slug: can't change, because the recordings are in the folder "${old.slug}"`);
   });
-  if (lines.length) throw new ListError(lines);
-  return list;
+  return finish();
 }

@@ -1,19 +1,30 @@
 <script setup>
 import { computed, onMounted, ref, watchEffect } from 'vue';
-import { Activity, CirclePlay, KeyRound, Languages, LogOut, Moon, Sun } from '@lucide/vue';
+import { Activity, CirclePlay, KeyRound, Languages, LogOut, Menu, Moon, ScrollText, Settings, ShieldCheck, Sun, Users } from '@lucide/vue';
+import AuditPage from './pages/AuditPage.vue';
 import LoginPage from './pages/LoginPage.vue';
 import PlaybackPage from './pages/PlaybackPage.vue';
+import RolesPage from './pages/RolesPage.vue';
+import SettingsPage from './pages/SettingsPage.vue';
 import StatusPage from './pages/StatusPage.vue';
+import UsersPage from './pages/UsersPage.vue';
 import PasswordDialog from './parts/PasswordDialog.vue';
-import { findSession, go, language, linkTo, may, place, productName, session, signOut, switchLanguage, switchTheme, t, theme } from './lib/store.js';
+import { findSession, go, language, linkTo, logoVersion, may, message, place, productName, session, signOut, switchLanguage, switchTheme, t, theme } from './lib/store.js';
 
 const PAGES = [
-  { id: 'playback', permission: 'playback.view', icon: CirclePlay, component: PlaybackPage },
-  { id: 'status', permission: 'health.view', icon: Activity, component: StatusPage },
+  { id: 'playback', area: 'watch', permission: 'playback.view', icon: CirclePlay, component: PlaybackPage },
+  { id: 'status', area: 'watch', permission: 'health.view', icon: Activity, component: StatusPage },
+  { id: 'users', area: 'manage', permission: 'users.view', icon: Users, component: UsersPage },
+  { id: 'roles', area: 'manage', permission: 'users.view', icon: ShieldCheck, component: RolesPage },
+  { id: 'audit', area: 'manage', permission: 'audit.view', icon: ScrollText, component: AuditPage },
+  { id: 'settings', area: 'manage', permission: 'config.view', icon: Settings, component: SettingsPage },
 ];
 const pages = computed(() => PAGES.filter((p) => may(p.permission)));
 const page = computed(() => pages.value.find((p) => p.id === place.page) ?? pages.value[0] ?? null);
+const areas = computed(() => Object.entries(Object.groupBy(pages.value, (p) => p.area)));
 const password = ref(null);
+const menu = ref(false);                                          // only on narrow screens, where the menu is closed at first
+function open(p) { menu.value = false; go(p.id); }
 
 onMounted(findSession);
 watchEffect(() => {
@@ -28,13 +39,17 @@ async function leave() { try { await signOut(); } catch { session.user = null; }
   <LoginPage v-else-if="!session.user" />
   <div v-else class="shell">
     <header class="side">
-      <p class="brand"><img :src="`${linkTo('')}logo.svg`" alt="" width="36" height="36"><span>{{ productName }}</span></p>
-      <nav :aria-label="t('nav.label')">
-        <a v-for="p in pages" :key="p.id" :href="linkTo(p.id)" :aria-current="p === page ? 'page' : undefined" @click.exact.prevent="go(p.id)">
-          <component :is="p.icon" :size="20" aria-hidden="true" /><span>{{ t(`page.${p.id}`) }}</span>
-        </a>
+      <p class="brand"><img :src="`${linkTo('')}logo?v=${logoVersion}`" alt="" width="36" height="36"><span>{{ productName }}</span></p>
+      <button type="button" class="menu" :aria-expanded="menu" aria-controls="menu" @click="menu = !menu"><Menu :size="20" aria-hidden="true" />{{ t('nav.label') }}</button>
+      <nav id="menu" :class="{ open: menu }" :aria-label="t('nav.label')">
+        <template v-for="[area, list] in areas" :key="area">
+          <p v-if="areas.length > 1">{{ t(`nav.${area}`) }}</p>
+          <a v-for="p in list" :key="p.id" :href="linkTo(p.id)" :aria-current="p === page ? 'page' : undefined" @click.exact.prevent="open(p)">
+            <component :is="p.icon" :size="20" aria-hidden="true" /><span>{{ t(`page.${p.id}`) }}</span>
+          </a>
+        </template>
       </nav>
-      <div class="me">
+      <div class="me" :class="{ open: menu }">
         <p><bdi>{{ session.user.name }}</bdi></p>
         <button type="button" class="quiet" @click="password.open()"><KeyRound :size="18" aria-hidden="true" /><span>{{ t('me.password') }}</span></button>
         <button type="button" class="quiet" @click="switchLanguage"><Languages :size="18" aria-hidden="true" /><span :lang="language === 'he' ? 'en' : 'he'">{{ t('action.language') }}</span></button>
@@ -46,6 +61,7 @@ async function leave() { try { await signOut(); } catch { session.user = null; }
       <component :is="page.component" v-if="page" />
       <p v-else>{{ t('error.not-allowed') }}</p>
     </main>
+    <p class="toast" role="status"><span v-if="message" :class="['notice', { bad: message.bad }]">{{ t(message.text, message.values) }}</span></p>
     <PasswordDialog ref="password" />
   </div>
 </template>

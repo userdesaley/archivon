@@ -55,7 +55,7 @@ describe('accounts and access', { concurrency: 4 }, () => {
       await c.accounts.addUser({ username: `u-${r._id}`, password: PASSWORD, role: r._id });
       cookies[r._id] = await signIn(url, { username: `u-${r._id}`, password: PASSWORD });
     }
-    const all = routes({});
+    const all = routes({ brand: {}, documents: {} });
     assert.ok(all.length >= 8);
     const open = all.filter((r) => r.access === 'public').map((r) => r.path).sort();
     assert.deepEqual(open, ['/api/brand', '/api/sign-in', '/health'], 'a new public address must be added here on purpose');
@@ -112,7 +112,7 @@ describe('accounts and access', { concurrency: 4 }, () => {
     assert.equal(res.headers.get('access-control-allow-origin'), null);
     assert.match(res.headers.get('content-security-policy'), /default-src 'none'/);
     assert.equal((await fetch(`${url}api/sign-in`, { method: 'POST', headers: { 'x-archivon': '1', 'content-type': 'application/json' }, body: '{' })).status, 400);
-    assert.equal((await post(`${url}api/sign-in`, { username: 'x'.repeat(20_000) })).status, 413);
+    assert.equal((await post(`${url}api/sign-in`, { username: 'x'.repeat(300_000) })).status, 413);
     for (const username of [{ $ne: null }, ['admin'], 5, null]) assert.equal((await post(`${url}api/sign-in`, { username, password: PASSWORD })).status, 400);
   });
 

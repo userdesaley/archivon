@@ -12,6 +12,8 @@ const remember = (key, value) => { try { localStorage.setItem(key, value); } cat
 export const language = ref(recall('language') === 'en' ? 'en' : 'he');
 export const theme = ref(document.documentElement.dataset.theme);
 export const brand = ref({});
+export const logoVersion = ref('standard');
+export function setBrand({ name, logo }) { brand.value = name; logoVersion.value = logo; }
 export const productName = computed(() => brand.value[language.value] ?? '');
 
 export function t(key, values = {}) {
@@ -30,6 +32,20 @@ export function ago(ms) {
   return s < 5400 ? f.format(-Math.round(s / 60), 'minute') : f.format(-Math.round(s / 3600), 'hour');
 }
 
+/** Date and time in Israel, whatever the clock of this computer says. */
+export function when(value, time = true) {
+  if (!value) return '—';
+  const f = new Intl.DateTimeFormat(language.value === 'he' ? 'he-IL' : 'en-GB', { timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', year: 'numeric', ...(time ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : {}) });
+  return f.format(new Date(value));
+}
+/** The built-in roles have names in both languages; the others were named by somebody. */
+export const roleName = ({ id, name }) => (['administrator', 'superuser', 'user'].includes(id) ? t(`role.${id}`) : name);
+
+/** A short message that goes away by itself. */
+export const message = ref(null);
+let messageTimer;
+export function say(text, bad = false, values = {}) { clearTimeout(messageTimer); message.value = { text, bad, values }; messageTimer = setTimeout(() => { message.value = null; }, bad ? 8000 : 4000); }
+
 export function switchLanguage() { language.value = language.value === 'he' ? 'en' : 'he'; remember('language', language.value); }
 export function switchTheme() { theme.value = theme.value === 'light' ? 'dark' : 'light'; remember('theme', theme.value); }
 watchEffect(() => {
@@ -47,11 +63,11 @@ export async function findSession() {
   session.problem = null;
   try {
     const [b, me] = await Promise.all([get('api/brand'), get('api/me').catch((e) => { if (e.status === 401) return { user: null }; throw e; })]);
-    brand.value = b.name;
+    setBrand(b);
     session.user = me.user;
   } catch (e) {
     session.problem = e.code;
-    if (!brand.value.en) get('api/brand').then((b) => { brand.value = b.name; }, () => {});
+    if (!brand.value.en) get('api/brand').then(setBrand, () => {});
   }
   session.ready = true;
 }

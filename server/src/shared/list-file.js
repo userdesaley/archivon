@@ -2,9 +2,12 @@ import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeWhole } from './write-whole.js';
 
-/** Mistakes in a list file. `lines` names the entry and the field of each one. */
+/**
+ * Mistakes in a list file. `lines` names the entry and the field of each one, for a person who reads the log.
+ * `issues` is the same for the screens: [{index, field, code}]. code: invalid, duplicate, fixed, overlap, one-default
+ */
 export class ListError extends Error {
-  constructor(lines) { super(`The file has a mistake:\n${lines.map((l) => `  ${l}`).join('\n')}`); this.lines = lines; }
+  constructor(lines, issues = []) { super(`The file has a mistake:\n${lines.map((l) => `  ${l}`).join('\n')}`); this.lines = lines; this.issues = issues; }
 }
 
 /** Reads a JSON list and checks every entry. `what` and `titleOf` name an entry in the messages. */
@@ -18,14 +21,22 @@ export function readList(json, schema, what, titleOf) {
   if (!Array.isArray(raw)) throw new ListError(['must be a list: [ … ]']);
   const label = (i) => { const title = titleOf(raw[i]); return `${what} ${i + 1}${typeof title === 'string' ? ` (${title.slice(0, 40)})` : ''}`; };
   const lines = [];
+  const issues = [];
   const list = [];
   raw.forEach((item, i) => {
     const r = schema.safeParse(item);
     if (r.success) list.push(r.data);
-    else for (const issue of r.error.issues) lines.push(`${label(i)}: ${[...issue.path, ...(issue.keys ?? [])].join('.') || 'entry'}: ${issue.message}`);
+    else for (const issue of r.error.issues) {
+      const where = [...issue.path, ...(issue.keys ?? [])];
+      lines.push(`${label(i)}: ${where.join('.') || 'entry'}: ${issue.message}`);
+      issues.push({ index: i, field: String(where[0] ?? ''), code: 'invalid' });
+    }
   });
-  if (lines.length) throw new ListError(lines);
-  return { list, label };
+  const finish = () => { if (lines.length) throw new ListError(lines, issues); return list; };
+  finish();
+  /** Adds a mistake that concerns several entries. */
+  const mistake = (i, field, code, text) => { lines.push(`${i === null ? '' : `${label(i)}: `}${text}`); issues.push({ index: i, field, code }); };
+  return { list, label, mistake, finish };
 }
 
 /**

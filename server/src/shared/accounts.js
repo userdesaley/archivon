@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { ObjectId } from 'mongodb';
 import { isDuplicate } from './database.js';
 import { Passwords } from './passwords.js';
 import { ADMINISTRATOR, FIRST_ROLES, PERMISSIONS } from './permissions.js';
@@ -35,8 +36,12 @@ function checkPassword(password) {
 export class Accounts {
   #db; #rules; #now; #cost; #cache = new Map(); #prepared = null; #noUser = null; #turn = Promise.resolve(); #passwords = new Passwords();
 
-  constructor(db, { idleHours = 12, maxDays = 7, auditDays = 365, now = Date.now, cost = 12 } = {}) {
+  constructor(db, { now = Date.now, cost = 12, ...rules } = {}) {
     this.#db = db; this.#now = now; this.#cost = cost;
+    this.setRules(rules);
+  }
+
+  setRules({ idleHours = 12, maxDays = 7, auditDays = 365 }) {
     this.#rules = { idleMs: idleHours * HOUR, maxMs: maxDays * 24 * HOUR, auditMs: auditDays * 24 * HOUR };
   }
 
@@ -175,6 +180,22 @@ export class Accounts {
 
   // --- users
 
+  /**
+   * Who asks decides what is possible. `by.actor` is the signed-in user; the users command has none and may do everything.
+   * Nobody can give, or act on, more than they have themselves, and only administrators deal with administrators.
+   */
+  #mayGive(by, role) {
+    const a = by?.actor;
+    if (!a || a.role === ADMINISTRATOR) return;
+    const more = role._id === ADMINISTRATOR || role.permissions.some((p) => !a.permissions.includes(p))
+      || (a.groups !== null && (role.groups === null || role.groups.some((g) => !a.groups.includes(g))));
+    if (more) throw new AccountError('more-than-own');
+  }
+
+  async #mayChange(by, user) {
+    this.#mayGive(by, await this.#db.roles.findOne({ _id: user.role }) ?? { _id: ADMINISTRATOR });
+  }
+
   async users() {
     await this.#prepare();
     return this.#db.users.find({}, { projection: { hash: 0 } }).sort({ username: 1 }).toArray();
@@ -190,14 +211,16 @@ export class Accounts {
   }
 
   async #role(role) {
-    if (!await this.#db.roles.findOne({ _id: role })) throw new AccountError('no-such-role');
+    const found = typeof role === 'string' ? await this.#db.roles.findOne({ _id: role }) : null;
+    if (!found) throw new AccountError('no-such-role');
+    return found;
   }
 
   async addUser({ username, name, password, role }, by) {
     await this.#prepare();
     const normal = normalName(username ?? '');
     if (!NAME.test(normal)) throw new AccountError('bad-username');
-    await this.#role(role);
+    this.#mayGive(by, await this.#role(role));
     checkPassword(password);
     const user = { _id: randomUUID(), username: normal, name: String(name ?? '').trim().slice(0, 80) || normal, role, hash: await this.#passwords.hash(password, this.#cost), disabled: false, createdAt: new Date(this.#now()) };
     try {
@@ -210,10 +233,14 @@ export class Accounts {
   }
 
   /** Changes role or disabled. At least one active administrator always stays. */
-  async changeUser(username, change, by) {
+  changeUser(username, change, by) { return this.#inTurn(() => this.#changeUser(username, change, by)); }
+
+  async #changeUser(username, change, by) {
     const user = await this.#user(username);
+    await this.#mayChange(by, user);
+    if (by?.actor?.id === user._id) throw new AccountError('not-yourself');
     const next = { ...user, ...change };
-    if (change.role) await this.#role(change.role);
+    if (change.role !== undefined) this.#mayGive(by, await this.#role(change.role));
     const loses = user.role === ADMINISTRATOR && !user.disabled && (next.role !== ADMINISTRATOR || next.disabled);
     if (loses && await this.#db.users.countDocuments({ role: ADMINISTRATOR, disabled: false, _id: { $ne: user._id } }) === 0) throw new AccountError('last-administrator');
     await this.#db.users.updateOne({ _id: user._id }, { $set: { role: next.role, disabled: next.disabled } });
@@ -224,6 +251,7 @@ export class Accounts {
 
   async setPassword(username, password, by) {
     const user = await this.#user(username);
+    if (by?.actor?.id !== user._id) await this.#mayChange(by, user);
     checkPassword(password);
     await this.#db.users.updateOne({ _id: user._id }, { $set: { hash: await this.#passwords.hash(password, this.#cost) } });
     await this.#endSessions(user._id);
@@ -242,29 +270,76 @@ export class Accounts {
     await this.setPassword(me.username, after, { userId: me.id, username: me.username, ip });
   }
 
+  async endSessionsOf(username, by) {
+    const user = await this.#user(username);
+    await this.#mayChange(by, user);
+    await this.#endSessions(user._id);
+    await this.audit({ ...by, action: 'sessions-ended', detail: { user: user.username } });
+  }
+
+  // --- roles
+
+  #onlyAdministrators(by) { if (by?.actor && by.actor.role !== ADMINISTRATOR) throw new AccountError('not-allowed'); }
+
+  #checkRole({ name, permissions, groups }) {
+    const list = (x) => Array.isArray(x) && x.every((y) => typeof y === 'string');
+    if (typeof name !== 'string' || !name.trim() || name.length > 60 || !list(permissions) || permissions.some((p) => !PERMISSIONS.includes(p))
+      || !(groups === null || (list(groups) && groups.length <= 50 && groups.every((g) => g.trim() && g.length <= 40)))) throw new AccountError('bad-role');
+  }
+
   /** Limits a role to camera groups. null: all cameras. */
   async setGroups(role, groups, by) {
     await this.#prepare();
-    if (role === ADMINISTRATOR) throw new AccountError('administrator-fixed');
-    await this.#role(role);
-    await this.#db.roles.updateOne({ _id: role }, { $set: { groups } });
+    await this.changeRole(role, { ...await this.#role(role), groups }, by);
+  }
+
+  async changeRole(id, { name, permissions, groups }, by) {
+    await this.#prepare();
+    this.#onlyAdministrators(by);
+    const role = await this.#role(id);
+    if (id === ADMINISTRATOR) throw new AccountError('administrator-fixed');
+    this.#checkRole({ name, permissions, groups });
+    await this.#db.roles.updateOne({ _id: id }, { $set: { name: name.trim(), permissions: PERMISSIONS.filter((p) => permissions.includes(p)), groups } });
     this.#cache.clear();
-    await this.audit({ ...by, action: 'role-changed', detail: { role, groups } });
+    await this.audit({ ...by, action: 'role-changed', detail: { role: name, before: { permissions: role.permissions, groups: role.groups }, after: { permissions, groups } } });
   }
 
   /** Makes a role with chosen permissions. */
-  async addRole({ id, name, permissions, groups = null }, by) {
+  async addRole({ id = randomUUID(), name, permissions, groups = null }, by) {
     await this.#prepare();
-    if (!/^[a-z0-9-]{1,40}$/.test(id) || permissions.some((p) => !PERMISSIONS.includes(p))) throw new AccountError('bad-role');
-    await this.#db.roles.insertOne({ _id: id, name, permissions, groups });
-    await this.audit({ ...by, action: 'role-added', detail: { role: id, permissions, groups } });
+    this.#onlyAdministrators(by);
+    this.#checkRole({ name, permissions, groups });
+    await this.#db.roles.insertOne({ _id: id, name: name.trim(), permissions: PERMISSIONS.filter((p) => permissions.includes(p)), groups });
+    await this.audit({ ...by, action: 'role-added', detail: { role: name, permissions, groups } });
+  }
+
+  async removeRole(id, by) {
+    await this.#prepare();
+    this.#onlyAdministrators(by);
+    const role = await this.#role(id);
+    if (FIRST_ROLES.some((r) => r._id === id)) throw new AccountError('role-built-in');
+    if (await this.#db.users.countDocuments({ role: id })) throw new AccountError('role-in-use');
+    await this.#db.roles.deleteOne({ _id: id });
+    await this.audit({ ...by, action: 'role-removed', detail: { role: role.name } });
   }
 
   // --- audit log
 
-  async audit(entry) {
+  async audit({ userId, username, ip, action, detail }) {
     const now = this.#now();
-    await this.#db.audit.insertOne({ at: new Date(now), ...entry, expiresAt: new Date(now + this.#rules.auditMs) });
+    await this.#db.audit.insertOne({ at: new Date(now), action, ...(userId ? { userId } : {}), username: username ?? null, ip: ip ?? null, ...(detail ? { detail } : {}), expiresAt: new Date(now + this.#rules.auditMs) });
+  }
+
+  /** Entries of the audit log, newest first. `before` is the id of the last one that was shown. */
+  async findAudit({ who, action, from, to, before }) {
+    await this.#prepare();
+    const q = {};
+    if (who) q.username = normalName(who);
+    if (action) q.action = String(action);
+    if (from || to) q.at = { ...(from ? { $gte: new Date(from) } : {}), ...(to ? { $lt: new Date(to) } : {}) };
+    if (/^[0-9a-f]{24}$/.test(before ?? '')) q._id = { $lt: new ObjectId(before) };
+    const list = await this.#db.audit.find(q, { projection: { expiresAt: 0, userId: 0 } }).sort({ _id: -1 }).limit(100).toArray();
+    return list.map(({ _id, ...e }) => ({ id: _id.toHexString(), ...e }));
   }
 
   async lastAudit(n = 50) { await this.#prepare(); return this.#db.audit.find().sort({ at: -1 }).limit(n).toArray(); }
