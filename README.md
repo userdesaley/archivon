@@ -8,6 +8,16 @@ Archivon records many camera streams around the clock and plays them back in the
 
 > **You use Archivon at your own risk.** It comes without any warranty, and nobody is liable for missing recordings or any other damage. You are also responsible for what you record. By downloading, installing or using it you accept the [terms of use](TERMS.md) · [תנאי שימוש](TERMS.md#תנאי-שימוש).
 
+![Playback: a recording with its timeline](docs/pictures/playback.png)
+
+| Overview | Cameras |
+|---|---|
+| ![All cameras with their state](docs/pictures/overview.png) | ![The list of cameras](docs/pictures/cameras.png) |
+| **Storage, in the light theme** | **In Hebrew** |
+| ![A storage folder and its free space](docs/pictures/storage.png) | ![Playback in Hebrew](docs/pictures/playback-he.png) |
+
+The cameras and pictures here are made up.
+
 ## What it will and will not do
 
 - Record RTSP, UDP, HTTP, HLS and RTMP sources in segments of about one minute. The video must be H.264 or H.265 and is not converted.
