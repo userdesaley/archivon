@@ -26,12 +26,12 @@ const offline = computed(() => ['offline', 'paused'].includes(props.camera.state
 <template>
   <div class="film" :class="{ still: state === 'still' }"><video ref="video" playsinline muted disablepictureinpicture></video></div>
   <p class="cap"><GripVertical v-if="editing" class="grip" :size="16" aria-hidden="true" @pointerdown="emit('grab', $event)" /><bdi>{{ camera.name }}</bdi></p>
-  <div v-if="state === 'still'" class="mid"><StateMark look="unknown" :text="t('live.still')" /><span v-if="picture.at">{{ t('live.stoppedAt') }} <bdi dir="ltr" class="mono">{{ clock(picture.at) }}</bdi></span></div>
+  <div v-if="state === 'still'" class="mid"><StateMark :look="offline ? LOOK_OF_CAMERA[camera.state] : 'unknown'" :text="t(offline ? `look.${camera.state}` : 'live.still')" /><span v-if="picture.at">{{ t('live.stoppedAt') }} <bdi dir="ltr" class="mono">{{ clock(picture.at) }}</bdi></span></div>
   <div v-else-if="!live" class="mid">
-    <template v-if="offline"><StateMark :look="LOOK_OF_CAMERA[camera.state]" :text="t(`state.${camera.state}`)" /><span v-if="camera.last">{{ t('live.since') }} <bdi dir="ltr" class="mono">{{ clock(camera.last).slice(0, 5) }}</bdi></span></template>
+    <template v-if="offline"><StateMark :look="LOOK_OF_CAMERA[camera.state]" :text="t(`look.${camera.state}`)" /><span v-if="camera.last">{{ t('live.since') }} <bdi dir="ltr" class="mono">{{ clock(camera.last).slice(0, 5) }}</bdi></span></template>
     <span v-else>{{ t(lost ? 'live.lost' : { full: 'live.full', tired: 'live.tired', codec: 'live.codec' }[state] ?? 'live.opening') }}</span>
   </div>
-  <StateMark v-if="trouble" class="mark" :look="LOOK_OF_CAMERA[trouble]" :text="t(`state.${trouble}`)" />
+  <StateMark v-if="trouble" class="mark" :look="LOOK_OF_CAMERA[trouble]" :text="t(`look.${trouble}`)" />
   <p v-if="live && picture.late" class="late" role="status"><ClockAlert :size="18" aria-hidden="true" />
     <span v-if="picture.late === 'unknown'">{{ t('live.lateUnknown') }}</span>
     <PhraseText v-else :name="picture.late < 90 ? 'live.lateSeconds' : 'live.lateMinutes'" :values="{ time: number(picture.late < 90 ? picture.late : Math.round(picture.late / 60)) }" /></p>

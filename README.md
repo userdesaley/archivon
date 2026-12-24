@@ -2,11 +2,13 @@
 
 # Archivon
 
-Archivon records many camera streams around the clock and plays them back in the browser. It runs on Windows as one service. The interface is in Hebrew and English.
+Archivon records many camera streams around the clock, plays them back in the browser, and shows up to 16 of them live. It runs on Windows as one service. The interface is in Hebrew and English.
 
-> **Good to know:** Archivon was tested with up to 30 made-up cameras at once. A network drive was tried once. It has not had a long run with real cameras yet, or a hundred cameras. Try it with yours before you rely on it.
+> **Good to know:** Archivon was tested with up to 30 made-up cameras at once. A network drive was tried once. It has not had a long run with real cameras yet, or a hundred cameras, and the live view was tried with made-up cameras only. Try it with yours before you rely on it.
 
 > **You use Archivon at your own risk.** It comes without any warranty, and nobody is liable for missing recordings or any other damage. You are also responsible for what you record. By downloading, installing or using it you accept the [terms of use](TERMS.md) · [תנאי שימוש](TERMS.md#תנאי-שימוש).
+
+![Live: one large and five small cameras](docs/pictures/live.png)
 
 ![Playback: a recording with its timeline](docs/pictures/playback.png)
 
@@ -24,7 +26,7 @@ The cameras and pictures here are made up.
 - Find and play recordings on a timeline.
 - Show the health of every source and how much disk space is left.
 - Delete old recordings, if you want it: after a number of days, and the oldest first when a disk gets full. This is off until an administrator turns it on.
-- It has no live view.
+- Show up to 16 cameras live, in layouts that every user arranges and saves. A picture that is late says so.
 
 ## Install it on a server
 
@@ -74,6 +76,7 @@ This starts three made-up cameras that send only inside your computer, and write
 | Screen | Does |
 |---|---|
 | Overview | Shows the cameras by state, how much of the last hour was recorded, and what needs attention |
+| Live | Shows 1 to 16 cameras now. Everybody arranges and saves layouts of their own |
 | Playback | Finds and plays recordings |
 | Alerts | Lists problems that lasted for a while, until somebody checks them off |
 | Cameras | Adds, tries, changes, restarts and removes cameras, and imports many from a CSV file |
@@ -84,6 +87,16 @@ This starts three made-up cameras that send only inside your computer, and write
 | Diagnostics | The parts of the system, versions, logs, and a report for support without private data |
 
 Cameras, storage folders and settings keep a history, and an earlier version can be brought back.
+
+### Live
+
+Drag cameras into the boxes, or choose a box and then a camera, and save the layout under a name. It is open again after the next sign-in. Watching live has a permission of its own; at first every role that may watch recordings has it.
+
+- **Only what is shown is open.** After a change from 16 boxes to one, one picture is left, in the browser and on the server. A hidden page closes all of them after half a minute.
+- **The cameras notice nothing.** The live picture is read from the file that is being recorded, so there is no second connection to the camera, and nothing is converted. It is usually one to three seconds late.
+- **A picture that is five seconds late or more says how late it is,** in a white strip below it. Cameras of the type HLS send pieces and are always late. When a camera doesn't say when a piece was made, the strip says that the delay is not known.
+- **There is no fixed number of viewers.** Archivon measures its processor, memory and network cards, and recording comes first. When there is no room, further pictures wait and say so. The browser finds out in the same way how many pictures it shows smoothly.
+- **The picture comes over the network as the camera sends it.** Sixteen cameras of 4 Mbps are 64 Mbps for each viewer. Wireless is often too slow for that.
 
 ### Alerts
 
@@ -242,6 +255,8 @@ This only looks, and writes a report into `reports/` in the data folder. Read it
 | `access.idleHours`, `access.maxDays` | When a user must sign in again |
 | `access.auditPlayback` | `false`: don't note who played what |
 | `access.auditDays` | How long the audit log is kept |
+| `live.share` | How full a network card may be, in percent, when one more live picture is opened. Default: 75, and half of that for wireless |
+| `live.freeMemory` | How much memory must be free, in percent, when one more live picture is opened. Default: 15 |
 | `alerts.keepDays` | How long alerts that have ended are kept |
 | `storage.checkHours` | How often the storage folders are compared with the database |
 | `storage.missingEntryDays` | After this many days the database entry of a missing file is removed. `0` keeps it |
@@ -252,10 +267,11 @@ This only looks, and writes a report into `reports/` in the data folder. Read it
 |---|---|
 | `npm test` | Runs all tests, in about ten minutes. The last part, `npm run test:installer`, builds the package and installs, updates and removes it without touching Windows. They start small databases of their own. Use PowerShell or Command Prompt: some terminals block Ctrl+C, and one check is then skipped |
 | `node test/soak.mjs 30 10` | Records 30 made-up cameras for 10 minutes, checks that nothing is missing in the storage folder, and measures the load |
-| `npm run test:browsers` | Signs in, searches, plays and uses every screen in a hidden Chrome window, in about four minutes. `BROWSERS=Edge,Firefox` chooses others |
+| `npm run test:browsers` | Signs in, searches, plays, watches live and uses every screen in a hidden Chrome window, in about nine minutes. `BROWSERS=Edge,Firefox` chooses others |
 | `node test/soak.mjs 30 5 0 old` | The same while 3000 files of an older system are taken over |
 | `node test/soak.mjs 30 5 0 mixed` | The same with cameras of all types, while others have a wrong password or come and go |
 | `node test/soak.mjs 30 5 25 changes` | The same with 25 viewers, while other cameras are added, changed and removed |
+| `node test/soak.mjs 8 10 6 live` | Six viewers and a Chrome window watch live and change the layout all the time. For a long run, choose 180 minutes |
 | `HTTPS=1 node test/soak.mjs 30 5 25` | The same with viewers who come over HTTPS |
 | `npm run release` | Makes the Setup file and the ZIP file in `dist/`, and puts the source code of FFmpeg beside them. The first time it fetches Node.js, WinSW, FFmpeg and Inno Setup and compares their fingerprints |
 | `npm run lint` | Looks for mistakes in the code |
@@ -276,7 +292,7 @@ A supervisor starts four separate programs, so a problem in one does not stop th
 | `recorder` | Records the sources, with one FFmpeg for each |
 | `indexer` | Checks finished files and enters them in the database. Damaged ones are put aside and kept |
 | `mover` | Moves files to the storage folders and watches those folders. It is separate, because a dead network server can hold up every file operation of a program |
-| `web` | Serves the interface, checks every request, and delivers the recordings |
+| `web` | Serves the interface, checks every request, and delivers the recordings and the live pictures |
 
 The interface is in `ui/`, written with Vue. `npm run dev` builds it into `server/public/` when something changed.
 

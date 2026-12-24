@@ -53,7 +53,8 @@ describe('the Live screen in Chrome', { skip: installed('Chrome') ? false : 'not
   });
 
   /** What the page shows: {box: camera} and how many players there are. */
-  const page = () => c.b.evaluate(`(() => { const all = [...document.querySelectorAll('.box[data-camera]')]; const v = [...document.querySelectorAll('.box video')];
+  const page = async () => { const p = await look(); assert.equal(p.text.match(/\b(?:live|look|state|player|action|search|error)\.[a-z]\w*/i), null, 'a text is missing'); return p; };
+  const look = () => c.b.evaluate(`(() => { const all = [...document.querySelectorAll('.box[data-camera]')]; const v = [...document.querySelectorAll('.box video')];
     return { cameras: all.map((x) => x.dataset.camera), players: v.filter((x) => x.src).length, live: all.filter((x) => { const y = x.querySelector('video'); return y.readyState >= 2 && !x.querySelector('.mid'); }).map((x) => x.dataset.camera).sort(), text: document.querySelector('main')?.innerText ?? '' }; })()`);
   const lively = (n, ms = 20_000) => waitFor(`${n} live pictures`, async () => { const p = await page(); return p.live.length === n && p.players === n && p; }, ms).catch(async (e) => { throw new Error(`${e.message}\n${q(await page())}\n${q(c.live.status())}\n${q(c.b.problems())}`, { cause: e }); });
   const served = (n, what = `${n} pictures from the server`) => waitFor(what, () => { const s = c.live.status(); return s.pictures === n && s.cameras === n && s.files === n && s.viewers === 1; }, 8_000).catch((e) => { throw new Error(`${e.message} ${q(c.live.status())}`, { cause: e }); });
@@ -153,6 +154,29 @@ describe('the Live screen in Chrome', { skip: installed('Chrome') ? false : 'not
     await press('Try again');
     await lively(9, 30_000);
     c.cameras[2] = { ...c.cameras[2], pieces: false };
+    clean();
+  });
+
+  test('a camera that drops out says since when, one that is weak has a mark, and both come back', async () => {
+    const before = [...c.cameras];
+    await arrange('4', [id(3), id(4), id(5), null]);
+    await lively(3);
+    c.cameras[3] = { ...before[3], state: 'offline', run: null, lastDataMs: 60_000 };
+    c.cameras[4] = { ...before[4], state: 'degraded' };
+    c.cameras[5] = { ...before[5], state: 'paused', run: null, lastDataMs: null };
+    const box = (i) => c.b.evaluate(`document.querySelector('[data-camera="${id(i)}"]').innerText`);
+    await waitFor('the marks', async () => /Offline[^]*stopped at \d\d:\d\d:\d\d/.test(await box(3)) && (await box(4)).includes('Degraded') && (await box(5)).includes('Paused'), 15_000).catch(async (e) => { throw new Error(q([await box(3), await box(4), await box(5)]), { cause: e }); });
+    assert.deepEqual((await page()).live, [id(4)]);
+    await shot('live-offline');
+    // Whoever comes only now has no picture at all.
+    await c.b.go(`${c.url}live`);
+    await waitFor('since when', async () => { await c.b.until('the box', `!!document.querySelector('[data-camera="${id(3)}"]')`); return /Offline[^]*since \d\d:\d\d/.test(await box(3)); }, 10_000).catch(async (e) => { throw new Error(q(await box(3)), { cause: e }); });
+    await press('Edit layout');
+    await c.b.until('the list', "document.querySelectorAll('.choices button').length === 18");
+    assert.ok((await page()).text.match(/Camera 3\n+Offline/));
+    c.cameras.splice(0, before.length, ...before);
+    await press('Done');
+    await lively(3);
     clean();
   });
 

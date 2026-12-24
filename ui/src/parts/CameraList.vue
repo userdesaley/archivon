@@ -28,7 +28,7 @@ defineExpose({ focus: () => field.value.focus() });
       <li v-for="c in found" :key="c.id"><button type="button" class="quiet" @click="emit('choose', c.id)" @pointerdown="emit('grab', $event, c.id)">
         <GripVertical class="grip" :size="16" aria-hidden="true" /><bdi>{{ c.name }}</bdi>
         <span v-if="late(c)" class="tag">{{ t('live.late') }}</span>
-        <StateMark v-if="!['healthy', 'unknown'].includes(c.state)" :look="LOOK_OF_CAMERA[c.state] ?? 'unknown'" :text="t(`state.${c.state}`)" />
+        <StateMark v-if="!['healthy', 'unknown'].includes(c.state)" :look="LOOK_OF_CAMERA[c.state] ?? 'unknown'" :text="t(`look.${c.state}`)" />
         <span v-if="used.includes(c.id)" class="soft">{{ t('live.used') }}</span>
       </button></li>
       <li v-if="!found.length" class="soft">{{ t('search.noCamera') }}</li>

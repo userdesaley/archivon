@@ -7,7 +7,7 @@ import { installed, keyOf, openBrowser } from './browser.mjs';
 import { ADMIN, camera, cleanup, freePort, freeUdpPort, makeVideo, send, startArchivon, startDatabase, tempDir, waitFor } from './helpers.js';
 import { rtspCamera, withLogin } from './made-up-cameras.js';
 
-const PAGES = ['overview', 'playback', 'alerts', 'cameras', 'storage', 'users', 'roles', 'audit', 'settings', 'diagnostics', 'about'];
+const PAGES = ['overview', 'live', 'playback', 'alerts', 'cameras', 'storage', 'users', 'roles', 'audit', 'settings', 'diagnostics', 'about'];
 const CAMERA_PASSWORD = 'Pä:ss@w/ord 7%'; // clean-ok: made-up
 const EVIL = '<img src=x onerror="window.hacked=1">';
 

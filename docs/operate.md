@@ -44,6 +44,21 @@ To delete a range by hand, search for it on the Playback screen and press **Dele
 
 If another cleanup tool works in the same folder, turn one of the two off.
 
+## Watch live
+
+The server opens a live picture only when it has room, because recording comes first. The Diagnostics screen shows who watches now, how much is open, and what limits it.
+
+| What you see | What to do |
+|---|---|
+| "The server is busy" | Look at Diagnostics, under "Live". If it is the network card, a faster connection helps, or fewer pictures for each viewer. If it is the processor or the memory, close other programs on the server or add memory |
+| "This computer shows 6 cameras smoothly" | The computer of the viewer is too slow for more. Close other programs and tabs, or choose fewer boxes |
+| "Delayed" | The picture is older than five seconds. Cameras of the type HLS are always late. Choose RTSP if the camera has it |
+| "Delayed, it is not known by how much" | The camera doesn't say when its pieces were made, or its clock is clearly wrong |
+| "Not live" | The camera stopped sending. The time below is that of the last picture |
+| The picture stutters over wireless | Use a cable, or fewer boxes |
+
+`live.share` and `live.freeMemory` in `app.json` say how much of a network card may be used, and how much memory must stay free. Give more room only when recording stays without gaps.
+
 ## Backup
 
 Every night after 3:00, Archivon saves its database, settings, rules, users, camera passwords and certificate in the folder you chose. The last 14 are kept. **Recordings are not included.**

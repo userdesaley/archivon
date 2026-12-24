@@ -2,6 +2,7 @@
 // With "changes", other cameras are added, changed and removed all the time, as on the screen.
 // With "mixed" instead, the cameras are of all types, while others have a wrong password or come and go.
 // With "old", 3000 files of the old system are taken over and checked at the same time.
+// With "live", the viewers watch live: they change the layout all the time, freeze or disappear, and one of them is a real Chrome window.
 // Checks that no minute is missing in the storage folder, and measures what Archivon costs. Not part of "npm test".
 import { execFile, spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
@@ -11,6 +12,8 @@ import tls from 'node:tls';
 import { promisify } from 'node:util';
 import { MongoClient } from 'mongodb';
 import { camera, freePort, freeUdpPort, pictures, press, recordings, runArchivon, settings, signIn, startDatabase, waitFor, watchStatus, ADMIN } from './helpers.js';
+import { openBrowser } from './browser.mjs';
+import { watch } from './live-viewer.js';
 import { rtmpCamera, rtspCamera, webCamera } from './made-up-cameras.js';
 import { originOf } from '../src/shared/camera-address.js';
 import { Accounts } from '../src/shared/accounts.js';
@@ -27,6 +30,7 @@ const viewers = Number(process.argv[4] ?? 0);
 const changing = process.argv[5] === 'changes';
 const mixed = process.argv[5] === 'mixed';
 const withOld = process.argv[5] === 'old';
+const live = process.argv[5] === 'live';
 const run = promisify(execFile);
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const after = [];
@@ -75,7 +79,7 @@ const port = await freePort();
 const network = process.env.HTTPS ? { host: '127.0.0.1', port: await freePort(), names: ['127.0.0.1'], certificate: 'own' } : null;
 const base = network ? `https://127.0.0.1:${network.port}/` : `http://127.0.0.1:${port}/`;
 const file = path.join(dir, 'app.json');
-writeFileSync(file, JSON.stringify({ ...settings({ web: { port, ...(network ? { network } : {}) } }), database: { uri: db.uri('soak') } }));
+writeFileSync(file, JSON.stringify({ ...settings({ web: { port, ...(network ? { network } : {}) } }), database: { uri: db.uri('soak') }, ...(live ? { live: { freeMemory: 1, share: 95 } } : {}) }));
 const app = runArchivon(t, file);
 if (network) {
   const authority = path.join(dir, 'certificate', 'authority.crt');
@@ -138,8 +142,54 @@ async function view(t0, n) {
   }
   live.abort();
 }
+// --- people who watch live. What they see is checked after every change of the layout.
+const seen = { changes: 0, frozen: 0, vanished: 0, empty: 0, full: 0, slowest: 0, bytes: 0, chrome: [], errors: [] };
+const some = (list, n) => list.map((x) => [Math.random(), x]).sort((a, b) => a[0] - b[0]).slice(0, n).map((x) => x[1]);
+async function viewLive(n) {
+  const cookie = await signIn(base, ADMIN);
+  const all = sources.map((c) => c.id);
+  while (!watching.stop) {
+    const v = await watch({ after() {} }, base, cookie);
+    for (let i = 0; i < 12 && !watching.stop && !v.ended; i += 1) {
+      const ids = some(all, [1, 4, 6, 9, 16][Math.floor(Math.random() * 5)]);
+      const from = Date.now();
+      await v.wish(ids, { turn: i + 1 });
+      seen.changes += 1;
+      while (Date.now() - from < 10_000 && v.alive().filter((id) => ids.includes(id)).length < ids.length) await wait(100);
+      const missing = ids.length - v.alive().filter((id) => ids.includes(id)).length;
+      if (v.full.size) seen.full += 1; else if (missing) { seen.empty += 1; console.log(`viewer ${n}: ${missing} of ${ids.length} pictures did not come`); } else seen.slowest = Math.max(seen.slowest, Date.now() - from);
+      // One that stays for hours must not collect everything it was told.
+      v.news.length = 0; v.streams.clear();
+      await wait(2_000 + Math.random() * 12_000);
+      if (Math.random() < 0.05) { v.hold(); seen.frozen += 1; await wait(20_000); break; }
+    }
+    seen.bytes += v.bytes; seen.vanished += 1;
+    await v.close();
+  }
+}
+async function viewChrome() {
+  const b = await openBrowser('Chrome', (x) => after.push(() => x.close()));
+  await b.go(base);
+  await b.until('the login', "!!document.querySelector('input[name=username]')");
+  const post = (where, body) => b.evaluate(`fetch('api/${where}', { method: 'POST', headers: { 'content-type': 'application/json', 'x-archivon': '1' }, body: ${JSON.stringify(JSON.stringify(body))} }).then((r) => r.status)`);
+  await post('sign-in', ADMIN);
+  await post('live/layouts/last', { kind: '9', boxes: sources.slice(0, 9).map((c) => c.id), layout: null });
+  await b.go(`${base}live`);
+  await b.until('the page', "document.querySelectorAll('.kinds button').length === 5");
+  const state = () => b.evaluate("({ boxes: document.querySelectorAll('.box[data-camera]').length, live: [...document.querySelectorAll('.box[data-camera]')].filter((x) => x.querySelector('video').readyState >= 2 && !x.querySelector('.mid')).length, texts: [...document.querySelectorAll('.box .mid, .box .late, .live > .notice')].map((x) => x.innerText), heap: Math.round(performance.memory.usedJSHeapSize / 1e6) })");
+  for (let i = 0; !watching.stop; i += 1) {
+    await b.evaluate(`[...document.querySelectorAll('.kinds button')].find((x) => x.textContent.trim() === '${['9', '1', '4', '1+5', '16'][i % 5]}').click()`);
+    for (let k = 0; k < 6 && !watching.stop; k += 1) await wait(5_000);
+    const x = await state();
+    if (i % 20 === 0) seen.chrome.push(x.heap);
+    if (x.live !== x.boxes) { seen.empty += 1; console.log(`Chrome, ${Math.round((Date.now() - begun) / 60_000)} minutes after the start: ${JSON.stringify(x)}`); }
+  }
+  seen.errors.push(...b.problems());
+}
+
 let people = [];
-if (viewers) {
+if (viewers && live) people = [...Array.from({ length: viewers }, (_, n) => viewLive(n)), viewChrome()].map((x) => x.catch((e) => seen.errors.push(e.stack)));
+else if (viewers) {
   const t0 = await prepareHour();
   people = Array.from({ length: viewers }, (_, n) => view(t0, n).catch((e) => watching.errors.push(e.message)));
   await waitFor('everybody to watch', () => watching.files >= viewers || watching.errors.length);
@@ -219,8 +269,10 @@ async function takeOver() {
 }
 const changer = withOld ? takeOver().catch((e) => changes.errors.push(e.stack)) : mixed ? comeAndGo().catch((e) => changes.errors.push(e.message)) : changing ? change().catch((e) => changes.errors.push(e.message)) : null;
 const own = new Set(sources.map((s) => s.id));
+let told0 = Date.now();
 while (Date.now() - at < minutes * 60_000) {
   await wait(5000);
+  if (live && Date.now() - told0 > 600_000) { told0 = Date.now(); console.log(`${Math.round((Date.now() - at) / 60_000)} minutes: own programs ${(await usage(nodes)).privateMB.toFixed(0)} MB, Chrome ${seen.chrome.at(-1)} MB, ${seen.changes} changes, states: ${[...bad].join(', ') || 'all healthy'}`); }
   const now = await health();
   for (const c of now?.recording.cameras.filter((x) => own.has(x.id)) ?? []) {
     if (c.state !== 'healthy') bad.add(`${c.name} ${c.state}`);
@@ -246,7 +298,8 @@ if (mixed) {
 if (mixed) console.log(`${changes.done} times a camera went away and came back; the others say: ${(await health())?.recording.cameras.filter((c) => !own.has(c.id)).map((c) => c.cause ?? c.state).join(', ')}`);
 if (changing) console.log(`${changes.done} changes to other cameras, errors: ${changes.errors.join(', ') || 'none'}`);
 await Promise.all(people);
-if (viewers) console.log(`${viewers} viewers loaded ${watching.files} files, ${((watching.bytes * 8) / 1e6 / seconds).toFixed(0)} Mbps; the slowest file took ${watching.slowest} ms, ${watching.late} came too late, errors: ${watching.errors.join(', ') || 'none'}`);
+if (live) console.log(`${viewers} live viewers: ${seen.changes} changes of the layout, ${seen.frozen} froze, ${seen.vanished} windows closed, ${((seen.bytes * 8) / 1e6 / seconds).toFixed(0)} Mbps; a layout was complete after at most ${seen.slowest} ms, ${seen.empty} were not, ${seen.full} times there was no room; memory of Chrome: ${seen.chrome.join(', ')} MB; errors: ${seen.errors.join('\n') || 'none'}`);
+else if (viewers) console.log(`${viewers} viewers loaded ${watching.files} files, ${((watching.bytes * 8) / 1e6 / seconds).toFixed(0)} Mbps; the slowest file took ${watching.slowest} ms, ${watching.late} came too late, errors: ${watching.errors.join(', ') || 'none'}`);
 const percent = (i) => ((last[i].cpu - first[i].cpu) / seconds) * 100;
 console.log(`FFmpeg: ${percent(0).toFixed(1)} % of one core for all, ${(last[0].privateMB / count).toFixed(0)} MB private and ${(last[0].workingMB / count).toFixed(0)} MB working memory each`);
 console.log(`Archivon's own programs: ${percent(1).toFixed(1)} % of one core, ${last[1].privateMB.toFixed(0)} MB (at the start ${first[1].privateMB.toFixed(0)} MB); this computer has ${cpus().length} cores`);

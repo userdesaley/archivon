@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0
+
+- A new screen, Live: 1, 4, 9, 16 or 1 large and 5 small boxes. Everybody arranges the cameras with mouse, finger or keyboard, and saves layouts under a name. The last one opens again by itself.
+- A live picture that is five seconds late or more says how late it is. One that stopped is dark and says since when.
+- Only the pictures that are shown are open. The server measures its own processor, memory and network, and lets further pictures wait before recording could suffer.
+- The live picture is read from the file that is being recorded. Cameras get no second connection.
+- A new permission, "Watch live". Every role that may watch recordings gets it once with the update. An administrator can take it away.
+- Buttons between Live and Playback keep the camera.
+- Diagnostics shows who watches live now and what limits it.
+- The terms of use say that nobody's safety may depend on a live picture.
+
 ## 1.0.6
 
 - Deleting recordings, if an administrator turns it on: after a number of days, with other numbers for single cameras, and the oldest first when a disk gets full. The screen shows first what will be deleted.

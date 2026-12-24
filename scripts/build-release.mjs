@@ -37,7 +37,7 @@ function notices(app) {
   const all = (modules) => readdirSync(modules).filter((n) => !n.startsWith('.')).flatMap((n) => (n.startsWith('@') ? readdirSync(path.join(modules, n)).map((m) => `${n}/${m}`) : [n]));
   packages(path.join(app, 'server', 'node_modules'), all(path.join(app, 'server', 'node_modules')));
   // These are built into the interface.
-  packages(path.join(root, 'ui', 'node_modules'), ['vue', 'hls.js', '@lucide/vue', '@fontsource/ibm-plex-mono', '@fontsource/ibm-plex-sans', '@fontsource/ibm-plex-sans-hebrew']);
+  packages(path.join(root, 'ui', 'node_modules'), ['vue', 'hls.js', 'mpegts.js', 'es6-promise', 'events', '@lucide/vue', '@fontsource/ibm-plex-mono', '@fontsource/ibm-plex-sans', '@fontsource/ibm-plex-sans-hebrew']);
   if (missing.length) console.log(`Without a licence text of their own, only its name is listed: ${missing.join(', ')}`);
   return `${parts.join('\n\n')}\n`;
 }

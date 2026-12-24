@@ -1,6 +1,6 @@
 {
   "name": "archivon-server",
-  "version": "1.0.6",
+  "version": "1.1.0",
   "description": "Records camera streams and plays them back",
   "license": "MIT",
   "private": true,
@@ -17,7 +17,7 @@
     "fake-cameras": "node ../scripts/fake-cameras.mjs",
     "setup": "npm ci && npm ci --prefix ../ui",
     "build": "node ../scripts/build-ui.mjs",
-    "test:browsers": "npm run build && node --test --test-concurrency=1 --test-timeout=900000 --test-reporter=spec test/browsers.mjs test/screens.mjs",
+    "test:browsers": "npm run build && node --test --test-concurrency=1 --test-timeout=900000 --test-reporter=spec test/browsers.mjs test/screens.mjs test/live-screen.mjs test/live-program.mjs",
     "users": "node ../scripts/users.mjs",
     "takeover": "node ../scripts/takeover.mjs",
     "release": "node ../scripts/build-release.mjs",
