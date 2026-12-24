@@ -9,7 +9,7 @@ import { ROOT } from '../../shared/paths.js';
 import { MONGODB, MongoError } from './get-mongodb.js';
 import { Setup, SetupError } from './setup-work.js';
 import { translate } from './texts.js';
-import { backupWith, fromWindow, readAnswers, runTool } from './window.js';
+import { backupWith, fromWindow, networkFromWindow, readAnswers, runTool } from './window.js';
 import { Windows } from './windows.js';
 
 const HELP = `  install.ps1 check     only looks whether everything is there
@@ -17,6 +17,7 @@ const HELP = `  install.ps1 check     only looks whether everything is there
   install.ps1 update    changes to the version in this package, with a backup before
   install.ps1 remove    removes it again. Recordings always stay
   install.ps1 allow <folder>           lets the service write into a folder for recordings
+  install.ps1 network [on|off]         lets other computers open Archivon, or shows how it is
   install.ps1 account <domain\\user>   prepares an ordinary account for the service, when a network drive needs one
 
   --test                a separate test installation with names, folders and ports of its own`;
@@ -103,10 +104,17 @@ async function main() {
   const setup = new Setup({ windows, source: ROOT, say: (line) => console.log(translate(line, given?.language)) });
   const d = defaults(o.test);
   const program = o.program ? path.resolve(o.program) : d.program;
-  if (o.help || !['check', 'install', 'update', 'remove', 'allow', 'account'].includes(command)) { console.log(HELP); return; }
+  if (o.help || !['check', 'install', 'update', 'remove', 'allow', 'account', 'network'].includes(command)) { console.log(HELP); return; }
 
+  if (given && command === 'network') { await networkFromWindow({ given, program, setup, result: o.result }); return; }
   if (given) { await fromWindow({ command, given, d: { ...d, program }, setup, windows, result: o.result }); return; }
 
+  if (command === 'network') {
+    if (!['on', 'off'].includes(folder)) { console.log(JSON.stringify(await setup.networkState(program), null, 2)); return; }
+    const now = await setup.networkState(program);
+    console.log(JSON.stringify(await setup.setNetwork(program, { others: folder === 'on', names: now.names, port: now.port }), null, 2));
+    return;
+  }
   if (command === 'check') {
     const version = await setup.checkPackage();
     const { problems, notes } = await setup.look({ ...d, program, mongod: findMongod(), fetchMongodb: !findMongod(), ffmpegDir: null, network: { port: d.networkPort, names: [windows.hostName()], certificate: 'own' } });

@@ -46,10 +46,11 @@ static class Tray
             open.Font = new Font(open.Font, FontStyle.Bold);
             state = new ToolStripMenuItem(""); state.Enabled = false;
             start = new ToolStripMenuItem(T("הפעלת ההקלטה", "Start recording"), null, delegate { Start(); });
+            ToolStripMenuItem network = new ToolStripMenuItem(T("גישה ממחשבים אחרים …", "Access from other computers …"), null, delegate { Network(); });
             ToolStripMenuItem exit = new ToolStripMenuItem(T("הסתרת הסמל (ההקלטה ממשיכה)", "Hide this icon (recording goes on)"), null, delegate { Application.Exit(); });
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.RightToLeft = hebrew ? RightToLeft.Yes : RightToLeft.No;
-            menu.Items.AddRange(new ToolStripItem[] { open, state, start, new ToolStripSeparator(), exit });
+            menu.Items.AddRange(new ToolStripItem[] { open, state, start, network, new ToolStripSeparator(), exit });
             menu.Opening += delegate { Look(); };
 
             icon = new NotifyIcon();
@@ -87,6 +88,13 @@ static class Tray
     }
 
     static void Open() { try { Process.Start(url); } catch (Win32Exception) { } }
+
+    /// Another program, which asks for administrator rights itself. It lies beside this one, with the same ending.
+    static void Network()
+    {
+        string name = Path.GetFileName(Application.ExecutablePath).Replace("Tray", "Network");
+        try { Process.Start(Path.Combine(Application.StartupPath, name), hebrew ? "he" : "en"); } catch (Win32Exception) { }
+    }
 
     /// Windows asks for permission, because only administrators may start a service.
     static void Start()

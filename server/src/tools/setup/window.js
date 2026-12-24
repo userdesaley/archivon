@@ -62,3 +62,16 @@ export async function fromWindow({ command, given, d, setup, windows, result, so
     process.exitCode = 1;
   }
 }
+
+/** For the window "network access" (packaging/network/Network.cs). The result file is JSON. */
+export async function networkFromWindow({ given, program, setup, result }) {
+  try {
+    if (given.change) {
+      const names = String(given.names).split(/[\s,;]+/).map((n) => n.trim().toLowerCase()).filter(Boolean);
+      await writeFile(result, JSON.stringify({ good: true, ...await setup.setNetwork(program, { others: given.others === true, names, port: Number(given.port) }) }));
+    } else await writeFile(result, JSON.stringify({ good: true, ...await setup.networkState(program) }));
+  } catch (e) {
+    await writeFile(result, JSON.stringify({ good: false, text: translate(e.message, given.language) }));
+    process.exitCode = 1;
+  }
+}

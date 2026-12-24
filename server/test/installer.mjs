@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import https from 'node:https';
 import { cpSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -99,6 +100,19 @@ test('Windows is read correctly, and a protected folder is open for nobody else'
   const rules = list.slice(list.indexOf('D:')).match(/\([^)]+\)/g).sort();
   assert.match(list, /D:P/, 'nothing comes from the folder above');
   assert.deepEqual(rules.map((r) => r.split(';').at(-1).slice(0, -1)).sort(), ['BA', serviceSid('Dnscache'), 'SY'].sort());
+});
+
+test('a port that somebody uses is found, also without listening on the network', async (t) => {
+  const { createServer } = await import('node:net');
+  const w = new Windows();
+  for (const host of ['127.0.0.1', '::1']) {
+    const port = await freePort();
+    assert.equal(await w.isPortFree(port), true);
+    const s = createServer().listen(port, host);
+    await new Promise((resolve) => { s.once('listening', resolve); });
+    cleanup(t, () => new Promise((resolve) => { s.close(resolve); }));
+    assert.equal(await w.isPortFree(port), false, host);
+  }
 });
 
 test('special signs in paths can not break the settings of the service', () => {
@@ -281,6 +295,43 @@ describe('installer', { concurrency: 1 }, () => {
     await signIn(c.url, { username: 'dana', password });
     assert.equal((await ask('remove', { alsoData: true })).word, 'good');
     assert.ok(existsSync(recordings));
+  });
+
+  test('other computers are let in and kept out afterwards, and a mistake changes nothing', async (t) => {
+    const c = await create(t);
+    const { data, program, name } = c.answers;
+    const [port, next] = [c.answers.network.port, await freePort()];
+    await c.setup().install({ ...c.answers, network: null, firewall: null });
+    const s = c.setup();
+    const file = path.join(data, 'app.json');
+    const firewall = () => c.windows.done.splice(0).filter(([w]) => ['open', 'close'].includes(w));
+    const health = (p, host) => new Promise((resolve) => { https.get({ host: '127.0.0.1', port: p, path: '/health', servername: host, headers: { host }, ca: readFileSync(path.join(data, 'certificate', 'authority.crt')), agent: false }, (r) => { r.resume(); resolve(r.statusCode); }).on('error', (e) => resolve(e.code)); });
+    assert.deepEqual([(await s.networkState(program)).others, firewall()], [false, []]);
+
+    const on = await s.setNetwork(program, { others: true, names: ['nvr.example.test', '127.0.0.1'], port });
+    assert.deepEqual([on.others, on.address, on.newCertificate, existsSync(on.authority)], [true, `https://nvr.example.test:${port}/`, true, true]);
+    assert.deepEqual(firewall(), [['close', name], ['open', name, port, ['LocalSubnet']]]);
+    assert.equal(await health(port, 'nvr.example.test'), 200);
+
+    const same = await s.setNetwork(program, { others: true, names: ['127.0.0.1', 'nvr.example.test'], port });
+    assert.deepEqual([same.newCertificate, firewall()], [false, []], 'the other computers need nothing');
+
+    const before = readFileSync(file, 'utf8');
+    const { createServer } = await import('node:net');
+    const busy = createServer().listen(next, '127.0.0.1');
+    await new Promise((resolve) => { busy.once('listening', resolve); });
+    for (const [bad, text] of [[{ port: next }, /used by another program/], [{ names: [] }, /names/], [{ names: ['a b!'] }, /names/], [{ port: c.answers.localPort }, /only once/], [{ port: 70000 }, /port/]]) await assert.rejects(s.setNetwork(program, { others: true, names: ['nvr.example.test'], port, ...bad }), text);
+    await new Promise((resolve) => { busy.close(resolve); });
+    c.windows.fail = 'open';
+    await assert.rejects(s.setNetwork(program, { others: true, names: ['nvr.example.test'], port: next }), /Nothing was changed: made to fail/);
+    c.windows.fail = null;
+    assert.equal(readFileSync(file, 'utf8'), before);
+    assert.equal(await health(port, 'nvr.example.test'), 200);
+    firewall();
+
+    const off = await s.setNetwork(program, { others: false });
+    assert.deepEqual([off.others, off.authority, firewall()], [false, null, [['close', name]]]);
+    assert.equal(await health(port, 'nvr.example.test'), 'ECONNREFUSED');
   });
 
   test('an update also works when Archivon was stopped', async (t) => {

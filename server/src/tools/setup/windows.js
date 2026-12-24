@@ -47,8 +47,15 @@ export class Windows {
     }
   }
 
-  isPortFree(port, host = '127.0.0.1') {
-    return new Promise((resolve) => { const s = net.createServer(); s.once('error', () => resolve(false)); s.listen({ port, host, exclusive: true }, () => s.close(() => resolve(true))); });
+  /**
+   * Listening for the whole network, even for a moment, makes Windows ask the user about "node.exe". So the port is only
+   * opened for this computer, and the list of Windows says whether somebody else has it for the network.
+   */
+  async isPortFree(port) {
+    const lists = await Promise.all(['TCP', 'TCPv6'].map((p) => this.#run(exe('netstat.exe'), ['-an', '-p', p]).catch(() => '')));
+    // Its words differ by language, but only a program that listens has the other side 0.0.0.0:0 or [::]:0.
+    if (new RegExp(`^\\s*TCP\\s+\\S+:${Number(port)}\\s+(?:0\\.0\\.0\\.0|\\[::\\]):0\\s`, 'm').test(lists.join('\n'))) return false;
+    return new Promise((resolve) => { const s = net.createServer(); s.once('error', () => resolve(false)); s.listen({ port, host: '127.0.0.1', exclusive: true }, () => s.close(() => resolve(true))); });
   }
 
   // --- the service

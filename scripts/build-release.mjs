@@ -88,11 +88,13 @@ export async function buildRelease({ out = path.join(root, 'dist'), version = nu
   return result;
 }
 
-/** The icon near the clock, made with the compiler that is part of Windows. */
-export function buildTray(out) {
-  const file = path.join(out, 'ArchivonTray.exe');
+/** The icon near the clock and the window for network access, made with the compiler that is part of Windows. */
+export const buildTray = (out) => compile(path.join(out, 'ArchivonTray.exe'), 'tray/Tray.cs', ['System.ServiceProcess']);
+export const buildNetwork = (out) => compile(path.join(out, 'ArchivonNetwork.exe'), 'network/Network.cs', ['System.Web.Extensions'], [`/win32manifest:${path.join(root, 'packaging', 'network', 'app.manifest')}`]);
+
+function compile(file, source, libraries, more = []) {
   const ico = path.join(root, 'brand', 'logo.ico');
-  const r = spawnSync(path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), ['/nologo', '/target:winexe', '/optimize+', '/codepage:65001', `/win32icon:${ico}`, `/resource:${ico},logo.ico`, `/out:${file}`, '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.ServiceProcess.dll', path.join(root, 'packaging', 'tray', 'Tray.cs')], { encoding: 'utf8' });
+  const r = spawnSync(path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), ['/nologo', '/target:winexe', '/optimize+', '/codepage:65001', `/win32icon:${ico}`, `/resource:${ico},logo.ico`, `/out:${file}`, '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', ...libraries.map((l) => `/r:${l}.dll`), ...more, path.join(root, 'packaging', source)], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(r.stdout + r.stderr);
   return file;
 }
@@ -100,7 +102,7 @@ export function buildTray(out) {
 /** The one file for everybody: the same package in a Setup window. `define` is only for tests. */
 export function buildSetup({ folder, version, out, define = [] }) {
   const name = `Archivon-Setup-${version}`;
-  const r = spawnSync(path.join(vendor, 'innosetup', 'ISCC.exe'), ['/Qp', `/DTray=${buildTray(out)}`, `/DVersion=${version}`, `/DPackage=${folder}`, `/O${out}`, `/F${name}`, ...define.map((d) => `/D${d}`), path.join(root, 'packaging', 'setup.iss')], { encoding: 'utf8' });
+  const r = spawnSync(path.join(vendor, 'innosetup', 'ISCC.exe'), ['/Qp', `/DTray=${buildTray(out)}`, `/DNetwork=${buildNetwork(out)}`, `/DVersion=${version}`, `/DPackage=${folder}`, `/O${out}`, `/F${name}`, ...define.map((d) => `/D${d}`), path.join(root, 'packaging', 'setup.iss')], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(r.stdout + r.stderr);
   const file = path.join(out, `${name}.exe`);
   writeFileSync(`${file}.sha256`, `${sha(file)}  ${name}.exe\n`);

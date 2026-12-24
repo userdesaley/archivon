@@ -17,32 +17,15 @@ Write `https`, not `http`. Everybody signs in with a user of their own, which an
 
 **During the installation,** choose "Other computers in this network too". The Setup then turns on HTTPS, makes a certificate, and opens the Windows firewall for the local network. Continue with step 2.
 
-**Later,** if you chose "Only this computer":
+**Later,** open **Archivon network access** in the Start menu of the computer with Archivon, or right-click its icon near the clock. Windows asks for administrator rights.
 
-1. Open Notepad with "Run as administrator", and open `C:\ProgramData\Archivon\app.json`. Keep a copy of the file.
-2. Add `network` inside `web`. Mind the comma before it. Put in the name and IP address of this computer, in small letters:
+1. Choose "Other computers in this network too".
+2. Check the names. The name and the IP address of the computer are filled in already.
+3. Click "Save". Archivon starts again, and recording stops for a few seconds.
 
-```json
-"web": {
-  "host": "127.0.0.1",
-  "port": 8480,
-  "basePath": "/",
-  "network": {
-    "port": 8443,
-    "names": ["nvr-pc", "192.0.2.10"],
-    "certificate": "own"
-  }
-}
-```
+The window then shows the address for the other computers and the certificate file, with a button to show it. When something fails, everything stays as it was. The same window also turns the access off again.
 
-3. In PowerShell, opened with "Run as administrator", open the firewall for the local network and restart Archivon. Recording stops for a few seconds:
-
-```powershell
-New-NetFirewallRule -DisplayName 'Archivon for other computers' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8443 -RemoteAddress LocalSubnet
-Restart-Service archivon
-```
-
-If Archivon doesn't start any more, the file has a mistake. `C:\ProgramData\Archivon\logs\archivon.err.log` names it.
+This needs version 1.0.2 or later. Without a window: `install.ps1 network on`, or `off`.
 
 ## 2. Bring the certificate to the other computers
 
@@ -50,8 +33,9 @@ Archivon makes its own certificate. Another computer trusts it only after you in
 
 **The file** is on the computer with Archivon:
 
-- `C:\Program Files\Archivon\for other computers\archivon-authority.crt`, when other computers were allowed during the installation
-- `C:\ProgramData\Archivon\certificate\authority.crt`, when you allowed them later
+`C:\Program Files\Archivon\for other computers\archivon-authority.crt`
+
+The window "Archivon network access" shows it, too.
 
 > **Copy only this `.crt` file.** Never give anybody a file that ends with `.key`. With it, somebody could pretend to be your Archivon.
 
@@ -76,7 +60,7 @@ certutil -addstore -f Root .\archivon-authority.crt
 Get-FileHash .\archivon-authority.crt
 ```
 
-**When it must be done again:** when you add another name or IP address in `app.json`. Archivon then makes a new certificate. It renews the ordinary one by itself, and nobody notices.
+**When it must be done again:** when you add another name or IP address. The window says so. Archivon then makes a new certificate. It renews the ordinary one by itself, and nobody notices.
 
 **To remove it** from a computer, open `certlm.msc` (or `certmgr.msc` for "Current User"), and delete "Archivon …" under Trusted Root Certification Authorities.
 
@@ -84,7 +68,7 @@ Get-FileHash .\archivon-authority.crt
 
 If your organisation gives out certificates that all its computers trust already, nothing has to be installed on them. The certificate must be for the name that people type.
 
-Put the PFX file into the folder `C:\ProgramData\Archivon`, name it in `app.json` instead of `"own"`, and restart Archivon:
+Put the PFX file into the folder `C:\ProgramData\Archivon`. This folder holds passwords and opens only for administrators, so use a Notepad that you started with "Run as administrator". Name the file in `app.json` instead of `"own"`, and restart Archivon:
 
 ```json
 "certificate": { "pfx": "server.pfx", "passphrase": "its password" }
@@ -99,8 +83,8 @@ When you replace the file later, Archivon takes the new one within seconds.
 | The page doesn't load at all | The firewall, a wrong name, or `http` instead of `https`. Try `Test-NetConnection <name> -Port 8443` on the other computer |
 | It works with the IP address, but not with the name | The network doesn't know the name. Use the IP address, or ask who runs the network |
 | "Your connection is not private" | The certificate is not installed on this computer, it is in the wrong place, or the browser was not closed. Don't click the warning away |
-| The warning stays, although it is installed | You typed another name or address than the ones in `names`. The certificate is only for those |
-| "This address is not known." | The same: add the name in `app.json` and restart Archivon |
+| The warning stays, although it is installed | You typed another name or address than the ones in the window "Archivon network access". The certificate is only for those |
+| "This address is not known." | The same: add the name in that window |
 | It works in the same room, but not from another network or a VPN | The firewall rule is for the local network only. Add the addresses of the other network to it |
 
 **Never open Archivon to the internet,** for example with port forwarding in the router. From outside, use a VPN.
@@ -130,14 +114,19 @@ Phones and tablets were not tried.
 
 **בזמן ההתקנה** בוחרים "גם מחשבים אחרים ברשת הזו". ההתקנה מפעילה HTTPS, יוצרת תעודה ופותחת את חומת האש עבור הרשת המקומית. ממשיכים לשלב 2.
 
-**מאוחר יותר,** אם נבחר "רק המחשב הזה": פותחים את פנקס הרשימות כמנהל, פותחים בו את `C:\ProgramData\Archivon\app.json`, ומוסיפים את החלק `network` בתוך `web` כמו בדוגמה באנגלית למעלה, עם השם וכתובת ה־IP של המחשב. אחר כך מריצים ב־PowerShell כמנהל את שתי הפקודות שמופיעות שם. הן פותחות את חומת האש ומפעילות את ארכיבון מחדש. כדאי לשמור קודם עותק של הקובץ.
+**מאוחר יותר,** פותחים את **גישה לארכיבון מהרשת** בתפריט התחל של המחשב שבו מותקן ארכיבון, או בלחיצה ימנית על הסמל שליד השעון. נדרשות הרשאות מנהל.
+
+1. בוחרים "גם מחשבים אחרים ברשת הזו".
+2. בודקים את השמות. שם המחשב וכתובת ה־IP שלו כבר מופיעים.
+3. לוחצים "שמירה". ארכיבון מופעל מחדש, וההקלטה נעצרת לכמה שניות.
+
+החלון מציג אז את הכתובת למחשבים האחרים ואת קובץ התעודה. אם משהו נכשל, הכול נשאר כמו שהיה. באותו חלון אפשר גם לבטל את הגישה. נדרשת גרסה 1.0.2 ומעלה.
 
 ### 2. להעביר את התעודה למחשבים האחרים
 
 הקובץ נמצא במחשב שבו מותקן ארכיבון:
 
-- `C:\Program Files\Archivon\for other computers\archivon-authority.crt`, אם הגישה הופעלה בזמן ההתקנה
-- `C:\ProgramData\Archivon\certificate\authority.crt`, אם הגישה הופעלה מאוחר יותר
+`C:\Program Files\Archivon\for other computers\archivon-authority.crt`
 
 > **מעתיקים רק את קובץ ה־`.crt`.** אסור לתת לאף אחד קובץ שמסתיים ב־`.key`. מי שמחזיק בו יכול להתחזות לארכיבון שלך.
 
@@ -154,13 +143,13 @@ Phones and tablets were not tried.
 certutil -addstore -f Root .\archivon-authority.crt
 ```
 
-התעודה תקפה רק לשמות של מחשב ארכיבון שלך, ולא לשום אתר אחר. אם מוסיפים שם או כתובת חדשים ב־`app.json`, נוצרת תעודה חדשה וצריך להתקין אותה שוב.
+התעודה תקפה רק לשמות של מחשב ארכיבון שלך, ולא לשום אתר אחר. אם מוסיפים שם או כתובת חדשים, נוצרת תעודה חדשה וצריך להתקין אותה שוב.
 
 ### אם זה לא עובד
 
 - **הדף לא נטען בכלל:** חומת האש, שם שגוי, או `http` במקום `https`.
 - **מופיעה אזהרת אבטחה:** התעודה לא מותקנת במחשב הזה, הותקנה במקום הלא נכון, או שהדפדפן לא נסגר. לא כדאי לדלג על האזהרה.
-- **האזהרה נשארת אחרי ההתקנה:** הוקלד שם או כתובת שלא מופיעים ב־`names`.
+- **האזהרה נשארת אחרי ההתקנה:** הוקלד שם או כתובת שלא מופיעים בחלון "גישה לארכיבון מהרשת".
 
 **אין לפתוח את ארכיבון לאינטרנט,** למשל בהפניית פורטים בנתב. מבחוץ משתמשים ב־VPN.
 

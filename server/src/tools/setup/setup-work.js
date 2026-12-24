@@ -115,8 +115,8 @@ export class Setup {
       const version = stdout.match(/db version v([\d.]+)/)?.[1];
       if (!version || parseInt(version, 10) < 7) problems.push(`MongoDB 7 or later is needed, but this is ${version ?? 'something else'}: ${a.mongod}`); else notes.push(`MongoDB: ${version}`);
     } catch { problems.push(`MongoDB was not found${a.mongod ? `: ${a.mongod}` : ''}. Install MongoDB Community 8; its own service is not needed.`); }
-    for (const [what, port, host] of [['the address on this computer', a.localPort, '127.0.0.1'], ['the database', a.databasePort, '127.0.0.1'], ...(a.network ? [['other computers', a.network.port, '0.0.0.0']] : [])]) {
-      if (!await w.isPortFree(port, host)) problems.push(`The port ${port} for ${what} is used by another program.`);
+    for (const [what, port] of [['the address on this computer', a.localPort], ['the database', a.databasePort], ...(a.network ? [['other computers', a.network.port]] : [])]) {
+      if (!await w.isPortFree(port)) problems.push(`The port ${port} for ${what} is used by another program.`);
     }
     if (new Set([a.localPort, a.databasePort, a.network?.port]).size < (a.network ? 3 : 2)) problems.push('Each port may be used only once.');
     const free = await w.freeBytes(a.data).catch(() => 0);
@@ -381,6 +381,65 @@ export class Setup {
     await this.#start(installed);
     await this.#waitUntilSteady(installed, version, 0);
     await rm(path.join(program, 'change.json'), { force: true });
+  }
+
+  // --- other computers
+
+  /** Whether other computers may open Archivon, and what they need. Changes nothing. */
+  async networkState(program) {
+    const { data } = await this.#installed(program);
+    const { web } = await readJson(path.join(data, 'app.json'));
+    const n = web.network;
+    const authority = path.join(program, 'for other computers', 'archivon-authority.crt');
+    return {
+      others: Boolean(n), port: n?.port ?? 8443, localPort: web.port, own: !n || n.certificate === 'own',
+      names: n?.names ?? [this.#windows.hostName(), ...this.#windows.addresses()],
+      address: n ? `https://${n.names[0]}${n.port === 443 ? '' : `:${n.port}`}/` : null, authority: n && existsSync(authority) ? authority : null,
+    };
+  }
+
+  /**
+   * Lets other computers in, or keeps them out. Archivon is started again for it. When something fails, everything is as
+   * before. Returns the new state and `newCertificate`: the other computers need the file again.
+   */
+  async setNetwork(program, { others, names, port }) {
+    const i = await this.#installed(program);
+    const w = this.#windows;
+    if (!await w.isAdministrator()) throw new SetupError('Administrator rights are needed: open PowerShell with "Run as administrator".');
+    const file = path.join(i.data, 'app.json');
+    const before = await readFile(file, 'utf8');
+    const config = JSON.parse(before);
+    const old = config.web.network;
+    if (others) config.web.network = { ...old, port, names, certificate: old?.certificate ?? 'own' }; else delete config.web.network;
+    try { parseConfig(JSON.stringify(config), file); } catch (e) { throw new SetupError(e.message.split('\n').slice(1).join('\n') || e.message); }
+    if (others && [config.web.port, config.database?.own?.port].includes(port)) throw new SetupError('Each port may be used only once.');
+    if (others && port !== old?.port && !await w.isPortFree(port)) throw new SetupError(`The port ${port} for other computers is used by another program.`);
+    const crt = () => readFile(path.join(i.data, 'certificate', 'authority.crt'), 'utf8').catch(() => null);
+    const had = old ? await crt() : null;
+    // A rule for addresses that somebody chose stays, as long as the port is the same.
+    const newRule = others ? !(old && i.firewall && old.port === port) : i.firewall;
+    const restart = async () => { await w.stopService(i.name); await this.#start(i); await this.#waitUntilSteady(i, i.version, 0); };
+    try {
+      this.#say('Saving the settings …');
+      await writeWhole(file, `${JSON.stringify(config, null, 2)}\n`);
+      this.#say('Starting Archivon again …');
+      await restart();
+      if (others) await this.#openAsOthers({ data: i.data, program, network: config.web.network });
+      else await rm(path.join(program, 'for other computers'), { recursive: true, force: true });
+      if (newRule) {
+        this.#say('Changing the firewall …');
+        await w.closeFirewall(i.name);
+        if (others) await w.openFirewall(i.name, port, ['LocalSubnet']);
+      }
+    } catch (e) {
+      this.#say('It failed. What was done is taken back …');
+      await writeWhole(file, before);
+      if (newRule) { await w.closeFirewall(i.name).catch(() => {}); if (old && i.firewall) await w.openFirewall(i.name, old.port, ['LocalSubnet']).catch(() => {}); }
+      await restart();
+      throw Object.assign(new SetupError(`Nothing was changed: ${e.message}`), { cause: e });
+    }
+    await writeWhole(path.join(program, 'installed.json'), `${JSON.stringify({ ...i, firewall: others }, null, 2)}\n`);
+    return { ...await this.networkState(program), newCertificate: others && config.web.network.certificate === 'own' && had !== await crt() };
   }
 
   // --- removing

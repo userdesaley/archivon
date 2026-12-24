@@ -45,6 +45,7 @@ Name: "en"; MessagesFile: "compiler:Default.isl"; LicenseFile: "terms\terms.en.t
 Source: "{#Package}\*"; DestDir: "{app}\package"; Flags: dontcopy recursesubdirs createallsubdirs
 
 Source: "{#Tray}"; DestDir: "{app}"; DestName: "{code:TrayExe}"; Flags: ignoreversion
+Source: "{#Network}"; DestDir: "{app}"; DestName: "{code:NetworkExe}"; Flags: ignoreversion
 
 [Registry]
 ; The icon near the clock, for everybody who signs in to this computer.
@@ -52,6 +53,7 @@ Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Icons]
 Name: "{autoprograms}\{code:Title}"; Filename: "{code:Url}"; IconFilename: "{app}\{code:TrayExe}"
+Name: "{autoprograms}\{code:NetworkTitle}"; Filename: "{app}\{code:NetworkExe}"; Parameters: "{language}"
 
 [Run]
 Filename: "{app}\{code:TrayExe}"; Parameters: "{code:TrayArgs}"; Flags: nowait runasoriginaluser
@@ -62,6 +64,8 @@ Type: dirifempty; Name: "{app}"
 Type: dirifempty; Name: "{app}\.."
 
 [CustomMessages]
+en.NetworkTitle=Archivon network access
+he.NetworkTitle=גישה לארכיבון מהרשת
 en.OpenIt=Open Archivon
 he.OpenIt=פתיחת ארכיבון
 en.Where=Recordings
@@ -72,8 +76,8 @@ en.WhereText=Choose a folder on a large disk of this computer. Archivon never de
 he.WhereText=יש לבחור תיקייה בדיסק גדול במחשב הזה. ארכיבון לעולם לא מוחק הקלטות בעצמו, ולכן הדיסק יתמלא עם הזמן. אפשר להוסיף תיקיות וכונני רשת מאוחר יותר.
 en.Who=Who may open Archivon?
 he.Who=מי יכול לפתוח את ארכיבון?
-en.WhoSub=This can be changed later in the settings file.
-he.WhoSub=אפשר לשנות זאת מאוחר יותר בקובץ ההגדרות.
+en.WhoSub=This can be changed later: "Archivon network access" in the Start menu.
+he.WhoSub=אפשר לשנות זאת מאוחר יותר: "גישה לארכיבון מהרשת" בתפריט התחל.
 en.WhoHere=Only this computer
 he.WhoHere=רק המחשב הזה
 en.WhoOthers=Other computers in this network too. This opens the Windows firewall for the local network, and uses HTTPS
@@ -157,13 +161,15 @@ function DataDir: String; begin Result := ExpandConstant('{commonappdata}\') + N
 function Url(P: String): String; begin Result := Address; end;
 
 function TrayExe(P: String): String; begin if IsTest then Result := 'ArchivonTray-test.exe' else Result := 'ArchivonTray.exe'; end;
+function NetworkExe(P: String): String; begin if IsTest then Result := 'ArchivonNetwork-test.exe' else Result := 'ArchivonNetwork.exe'; end;
+function NetworkTitle(P: String): String; begin Result := CustomMessage('NetworkTitle'); if IsTest then Result := Result + ' (test)'; end;
 function TrayArgs(P: String): String; begin Result := Address + ' ' + Lowercase(Name) + ' ' + ActiveLanguage; end;
 
-{ The icon of an earlier version holds its own file. }
+{ The icon and the window of an earlier version hold their own files. }
 procedure StopTray;
 var Code: Integer;
 begin
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM ' + TrayExe(''), '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM ' + TrayExe('') + ' /IM ' + NetworkExe(''), '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

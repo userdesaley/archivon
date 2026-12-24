@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.2
+
+- "Archivon network access" in the Start menu and at the icon near the clock: let other computers in or keep them out, and see the address and the certificate file, without editing a file.
+- Fixed: during the installation Windows asked whether "node.exe" may use the network.
+
 ## 1.0.1
 
 - Network folders with a user name and password, typed on the Storage screen. Before, the service could not write to most network drives.
