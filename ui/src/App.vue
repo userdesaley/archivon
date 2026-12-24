@@ -1,12 +1,13 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
-import { Bell, Cctv, CirclePlay, HardDrive, Info, KeyRound, Languages, LayoutDashboard, LogOut, Menu, Moon, ScrollText, Settings, ShieldCheck, Stethoscope, Sun, Users } from '@lucide/vue';
+import { Bell, Cctv, CirclePlay, HardDrive, Info, KeyRound, Languages, LayoutDashboard, LogOut, Menu, MonitorPlay, Moon, ScrollText, Settings, ShieldCheck, Stethoscope, Sun, Users } from '@lucide/vue';
 import AboutPage from './pages/AboutPage.vue';
 import AlertsPage from './pages/AlertsPage.vue';
 import AuditPage from './pages/AuditPage.vue';
 import CameraPage from './pages/CameraPage.vue';
 import CamerasPage from './pages/CamerasPage.vue';
 import DiagnosticsPage from './pages/DiagnosticsPage.vue';
+import LivePage from './pages/LivePage.vue';
 import LoginPage from './pages/LoginPage.vue';
 import NewPasswordPage from './pages/NewPasswordPage.vue';
 import OverviewPage from './pages/OverviewPage.vue';
@@ -20,6 +21,7 @@ import { countAlerts, findSession, go, language, linkTo, logoVersion, may, messa
 
 const PAGES = [
   { id: 'overview', area: 'watch', permission: 'health.view', icon: LayoutDashboard, component: OverviewPage },
+  { id: 'live', area: 'watch', permission: 'live.view', icon: MonitorPlay, component: LivePage },
   { id: 'playback', area: 'watch', permission: 'playback.view', icon: CirclePlay, component: PlaybackPage },
   { id: 'alerts', area: 'watch', permission: 'alerts.view', icon: Bell, component: AlertsPage },
   { id: 'camera', under: 'overview', permission: 'health.view', component: CameraPage },

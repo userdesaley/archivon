@@ -45,6 +45,13 @@ const more = (l) => Object.entries(l.more).map(([k, v]) => `${k}: ${typeof v ===
         </dl>
         <button v-if="may('system.restart')" type="button" :disabled="lost || p.state !== 'running'" @click="ask(p)">{{ t('cameras.restart') }}</button>
       </li></ul></section>
+    <section v-if="data.live" aria-labelledby="g-live"><h2 id="g-live">{{ t('page.live') }}</h2>
+      <dl class="card pad tight"><div v-for="k in ['viewers', 'pictures', 'waiting', 'cameras']" :key="k"><dt>{{ t(`liveNow.${k}`) }}</dt><dd><bdi dir="ltr" class="mono">{{ number(data.live[k]) }}</bdi></dd></div>
+        <template v-if="data.live.viewers">
+          <div v-for="(c, i) in data.live.cards.filter((x) => x.sending >= 0.1)" :key="i"><dt>{{ t('liveNow.card') }}</dt><dd><bdi dir="ltr" class="mono">{{ number(c.sending, 1) }} / {{ number(c.mbps) }} Mbps</bdi></dd></div>
+          <div v-if="data.live.cpu !== null"><dt>{{ t('liveNow.load') }}</dt><dd><bdi dir="ltr" class="mono">{{ number(data.live.cpu) }}% / {{ number(data.live.memory) }}%</bdi></dd></div>
+          <div><dt>{{ t('liveNow.limit') }}</dt><dd>{{ t(`liveNow.${data.live.limit ?? 'none'}`) }}</dd></div>
+        </template></dl></section>
     <section aria-labelledby="g-versions"><h2 id="g-versions">{{ t('diagnostics.versions') }}</h2>
       <dl class="card pad tight"><div v-for="v in VERSIONS" :key="v"><dt>{{ t(`version.${v}`) }}</dt><dd class="break"><bdi dir="ltr" class="mono">{{ data.versions[v] ?? '—' }}</bdi></dd></div>
         <div v-if="data.versions.certificate"><dt>{{ t('version.certificate') }}</dt><dd><bdi v-if="data.versions.certificate.validTo" dir="ltr" class="mono">{{ when(data.versions.certificate.validTo) }}</bdi><StateMark v-if="data.versions.certificate.problem" look="offline" :text="t(`https.${data.versions.certificate.problem}`)" /></dd></div>

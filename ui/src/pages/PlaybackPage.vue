@@ -1,11 +1,11 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
-import { CircleHelp, Maximize, Pause, Play, SkipBack, SkipForward, Trash2, Volume2, VolumeX } from '@lucide/vue';
+import { CircleHelp, Maximize, MonitorPlay, Pause, Play, SkipBack, SkipForward, Trash2, Volume2, VolumeX } from '@lucide/vue';
 import { get, post } from '../lib/api.js';
 import { Player } from '../lib/player.js';
 import { jump, nearest } from '../lib/spans.js';
 import { clock, dateText, israel, momentsOf, rangeOf } from '../lib/time.js';
-import { bytes, ended, language, may, note, number, place, say, t, when } from '../lib/store.js';
+import { bytes, ended, go, language, may, note, number, place, say, t, when } from '../lib/store.js';
 import CameraPicker from '../parts/CameraPicker.vue';
 import FormDialog from '../parts/FormDialog.vue';
 import PhraseText from '../parts/PhraseText.vue';
@@ -190,6 +190,7 @@ onBeforeUnmount(() => { player?.close(); clearInterval(timer); document.removeEv
     <label>{{ t('search.from') }}<input v-model="form.from" type="time" required></label>
     <label>{{ t('search.to') }}<input v-model="form.to" type="time" required></label>
     <button type="submit" class="primary" :disabled="busy || !range">{{ t('search.submit') }}</button>
+    <button v-if="may('live.view')" type="button" class="to-live" :disabled="!form.camera" @click="go('live', { camera: form.camera })"><MonitorPlay :size="18" aria-hidden="true" />{{ t('live.button') }}</button>
     <p v-if="range?.fromTwice || range?.toTwice" class="twice">
       {{ t('search.twice') }}
       <label v-if="range.fromTwice" class="check"><input v-model="form.fromSecond" type="checkbox">{{ t('search.fromSecond') }}</label>

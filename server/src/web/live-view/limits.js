@@ -121,7 +121,7 @@ export class PcLimits {
     const n = this.#now;
     const percent = (x) => Math.round(x * 100);
     return {
-      full: n !== null && this.#clock() - this.#badAt < this.#timing.calmMs,
+      limit: n === null ? null : this.#clock() - this.#badAt < this.#timing.calmMs ? 'busy' : n.cards.some((c) => c.out / c.speed > this.#config.live.share / 100) ? 'network' : null,
       cpu: n && percent(n.cpu), memory: n && percent(1 - n.free),
       cards: (n?.cards ?? []).filter((c) => c.speed > 0 && c.out !== null).map((c) => ({ mbps: Math.round(c.speed / 1e6), used: percent(c.out / c.speed), sending: Math.round(c.out / 1e5) / 10 })),
     };

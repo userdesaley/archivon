@@ -5,7 +5,7 @@ import { get, post, upload } from '../lib/api.js';
 import { ended, language, linkTo, logoVersion, may, say, setBrand, t } from '../lib/store.js';
 import HistoryList from '../parts/HistoryList.vue';
 
-const FIELDS = [['idleHours', 0.25, 720, 'unit.hours'], ['maxDays', 1, 90, 'unit.days'], ['auditDays', 1, 3650, 'unit.days'], ['alertDays', 1, 3650, 'unit.days'], ['minFreeGb', 1, 100000, 'GB'], ['checkHours', 0.25, 168, 'unit.hours'], ['missingEntryDays', 0, 3650, 'unit.days']];
+const FIELDS = [['idleHours', 0.25, 720, 'unit.hours'], ['maxDays', 1, 90, 'unit.days'], ['auditDays', 1, 3650, 'unit.days'], ['alertDays', 1, 3650, 'unit.days'], ['liveShare', 10, 95, '%'], ['minFreeGb', 1, 100000, 'GB'], ['checkHours', 0.25, 168, 'unit.hours'], ['missingEntryDays', 0, 3650, 'unit.days']];
 const values = ref(null);
 const saved = ref({});
 const version = ref(null);
@@ -76,7 +76,7 @@ onBeforeUnmount(drop);
     <h2>{{ t('settings.title') }}</h2>
     <p v-if="broken" class="notice bad">{{ t('error.file-broken') }}</p>
     <div class="fields">
-      <label v-for="[k, min, max, unit] in FIELDS" :key="k">{{ t(`setting.${k}`) }} ({{ unit === 'GB' ? unit : t(unit) }})<input v-model.number="values[k]" type="number" :min="min" :max="max" step="any" required dir="ltr" :disabled="!manage" :aria-invalid="wrong.includes(k)"><span class="soft">{{ t(`setting.${k}.about`) }}</span></label>
+      <label v-for="[k, min, max, unit] in FIELDS" :key="k">{{ t(`setting.${k}`) }} ({{ ['GB', '%'].includes(unit) ? unit : t(unit) }})<input v-model.number="values[k]" type="number" :min="min" :max="max" step="any" required dir="ltr" :disabled="!manage" :aria-invalid="wrong.includes(k)"><span class="soft">{{ t(`setting.${k}.about`) }}</span></label>
       <label>{{ t('setting.logLevel') }}<select v-model="values.logLevel" :disabled="!manage"><option v-for="l in ['error', 'warn', 'info', 'debug']" :key="l" :value="l">{{ t(`level.${l}`) }}</option></select></label>
     </div>
     <label class="check"><input v-model="values.auditPlayback" type="checkbox" :disabled="!manage">{{ t('setting.auditPlayback') }}</label>

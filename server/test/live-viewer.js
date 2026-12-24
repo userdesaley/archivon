@@ -1,7 +1,7 @@
 // What the tests of live view need: a camera that is being recorded, and a viewer without a browser.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { buildArgs } from '../src/recorder/ffmpeg.js';
 import { HEAD, NEWS } from '../src/web/live-view/frames.js';
@@ -19,6 +19,41 @@ export function recordAlong(t, { video, workDir, slug, segmentS = 3, sound = fal
   const stop = async () => { child.kill('SIGKILL'); await ended; };
   cleanup(t, stop);
   return { run, runDir, stop };
+}
+
+/** One FFmpeg that records the same video for many cameras: {run}. It ends with `stop`. */
+export function recordMany(t, { video, workDir, slugs, segmentS = 60 }) {
+  const run = `20261225T${String(runs += 1).padStart(9, '0')}Z`;
+  const outputs = slugs.flatMap((slug) => {
+    const runDir = path.join(workDir, slug, run);
+    mkdirSync(runDir, { recursive: true });
+    const all = buildArgs({ protocol: 'udp-unicast', address: '127.0.0.1', port: 1, networkCard: '127.0.0.1', preset: 'lan', audio: true }, { runDir, segmentS, studyS: 5 });
+    return all.slice(all.indexOf('-map')).filter((a, i, l) => !['-segment_list', '-segment_list_type', '-segment_list_flags'].includes(a) && !['-segment_list', '-segment_list_type', '-segment_list_flags'].includes(l[i - 1]));
+  });
+  const child = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-re', '-stream_loop', '-1', '-i', video, ...outputs], { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'], env: { ...process.env, TZ: 'UTC' } });
+  const ended = once(child, 'exit');
+  const stop = async () => { child.kill('SIGKILL'); await ended; };
+  cleanup(t, stop);
+  return { run, stop };
+}
+
+/** A camera whose pictures come evenly, until `pause(ms)`. Afterwards it is that much behind and stays so. */
+export function recordLate(t, { ts, seconds, workDir, slug }) {
+  const run = `20261225T${String(runs += 1).padStart(9, '0')}Z`;
+  const runDir = path.join(workDir, slug, run);
+  mkdirSync(runDir, { recursive: true });
+  const file = path.join(runDir, '20261225T000000.ts');
+  writeFileSync(file, '');
+  const bytes = readFileSync(ts);
+  let [done, until, began] = [0, 0, Date.now()];
+  const timer = setInterval(() => {
+    if (Date.now() < until) return;
+    const to = Math.min(bytes.length, Math.floor((Date.now() - began) / 1_000 / seconds * bytes.length));
+    if (to > done) appendFileSync(file, bytes.subarray(done, to));
+    done = to;
+  }, 40);
+  cleanup(t, () => clearInterval(timer));
+  return { run, pause(ms) { until = Date.now() + ms; began += ms; } };
 }
 
 /** What the recorder says about a camera. */

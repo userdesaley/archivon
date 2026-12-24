@@ -35,7 +35,7 @@ export function overviewRoutes(c, { change, read }) {
         day: { playable: of('indexed', 'stored'), damaged: of('quarantined').files, deleted: of('missing', 'deleting', 'deleted').files },
       };
     }),
-    read('/api/diagnostics', 'system.diagnostics', async ({ user }) => ({ parts: statusFor(user, c.getState()).parts, versions: await diagnostics.versions(), logs: await diagnostics.names(user) })),
+    read('/api/diagnostics', 'system.diagnostics', async ({ user }) => ({ parts: statusFor(user, c.getState()).parts, live: c.live.status(), versions: await diagnostics.versions(), logs: await diagnostics.names(user) })),
     read('/api/diagnostics/log', 'system.diagnostics', async ({ user, query }) => {
       const lines = await diagnostics.log(user, query.name);
       if (!lines) throw new SaveError(404, 'not-found');

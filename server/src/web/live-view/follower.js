@@ -7,8 +7,8 @@ import { Joiner, lastKey, PACKET, readTables } from './joiner.js';
 const BLOCK = PACKET * 5_000;                                     // about 1 MB
 const FURTHEST = 64 * BLOCK;                                      // how far back the last full picture is looked for
 const KEPT = 24e6;                                                // a camera that sends full pictures too rarely must not fill the memory
-const PART_MS = 10_000;
-const PARTS = 7;
+const DRIFT = 0.0002;                                             // how much slower the clock of a camera may run than ours: 17 seconds in a day
+const JUMP_MS = 3_000;
 
 let streams = 0;
 // Reading is done at once and not in the background: the newest second of a file is always in memory, so it takes
@@ -21,7 +21,7 @@ const shared = Buffer.allocUnsafe(BLOCK);
  */
 export class Follower {
   #dir = null; #on; #log; #handle = null; #name = null; #at = 0; #rest = 0; #keep = Buffer.alloc(PACKET);
-  #joiner = null; #tables = null; #busy = false; #looked = 0; #fed = 0; #closed = false; #size = 0; #parts = []; #oldAfter = 0;
+  #joiner = null; #tables = null; #busy = false; #looked = 0; #fed = 0; #closed = false; #size = 0; #zero = null; #oldAfter = 0;
   /** The number of the stream, or null while there is none. Another number means that a player must begin anew. */
   stream = null;
   /** Everything since the last full picture, so that a new viewer sees something at once. */
@@ -36,11 +36,8 @@ export class Follower {
   get sound() { return typeof this.#tables?.sound === 'number'; }
   get reading() { return this.#handle !== null; }
 
-  /**
-   * When the time 0 of this stream was, in the clock of this computer: a picture can't have been made after it came.
-   * The least value of the last minute counts, because a camera may send several seconds at once.
-   */
-  get zero() { return this.#parts.length ? Math.min(...this.#parts.map((p) => p.zero)) : null; }
+  /** When the time 0 of this stream was, in the clock of this computer, or null. */
+  get zero() { return this.#zero?.value ?? null; }
 
   /** The folder of the recording that runs now, or null. `quietMs`: how long ago the camera sent something. */
   follow(dir, quietMs = 0) {
@@ -68,7 +65,7 @@ export class Follower {
   close() { this.#closed = true; if (!this.#busy) this.#release(); this.since = []; this.#size = 0; this.stream = null; }
 
   #release() { const h = this.#handle; this.#handle = null; h?.close().catch(() => {}); }
-  #end() { this.#release(); this.#joiner = null; this.#tables = null; this.stream = null; this.since = []; this.last = null; this.#size = 0; this.#rest = 0; this.#parts = []; }
+  #end() { this.#release(); this.#joiner = null; this.#tables = null; this.stream = null; this.since = []; this.last = null; this.#size = 0; this.#rest = 0; this.#zero = null; }
   #lost(e) {
     if (!['ENOENT', 'EBADF'].includes(e.code)) this.#log.warn(e, 'live view lost its place in a recording');
     this.#name = null;
@@ -145,7 +142,7 @@ export class Follower {
   /** Passes on `b`, one part for each picture that begins in it. */
   #pass(b, now) {
     const starts = this.#joiner.push(b);
-    if (starts.length) this.#time(starts.at(-1).time, now);
+    if (starts.length) this.#time(starts, now);
     let from = 0;
     if (this.stream === null) {
       const first = starts.findIndex((s) => s.key);
@@ -174,12 +171,18 @@ export class Follower {
     if (this.#size > KEPT) this.since = [];
   }
 
-  #time(time, now) {
-    const zero = now - this.#oldAfter - time / 90;
+  /**
+   * A picture can't have been made after it came, so the earliest value counts. A camera that falls behind stays behind,
+   * and that must be seen for as long as it lasts. Only the slow difference between two clocks is let through.
+   */
+  #time(starts, now) {
+    const { time } = starts.at(-1);
+    const value = now - this.#oldAfter - time / 90;
     this.#oldAfter = 0;
-    const part = Math.floor(now / PART_MS);
-    const last = this.#parts.at(-1);
-    if (last?.part === part) last.zero = Math.min(last.zero, zero);
-    else { this.#parts.push({ part, zero }); if (this.#parts.length > PARTS) this.#parts.shift(); }
+    const z = this.#zero;
+    const steps = [z?.time ?? starts[0].time, ...starts.map((s) => s.time)];
+    // Some cameras set their clock while they send. Then what was known about it is worth nothing.
+    const jumped = steps.slice(1).some((x, i) => x < steps[i] || (x - steps[i]) / 90 > JUMP_MS + (z ? now - z.at : 0));
+    this.#zero = { value: z && !jumped ? Math.min(z.value + (now - z.at) * DRIFT, value) : value, time, at: now };
   }
 }

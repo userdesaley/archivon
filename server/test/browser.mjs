@@ -106,6 +106,13 @@ export async function openBrowser(name, onOpen, { width = 1360, height = 900, tr
     };
     b.problems = () => c.events.flatMap((e) => (e.method === 'Runtime.exceptionThrown' ? [e.params.exceptionDetails.exception?.description ?? e.params.exceptionDetails.text]
       : e.method === 'Log.entryAdded' && e.params.entry.level === 'error' ? [`${e.params.entry.text} ${e.params.entry.url ?? ''}`] : e.method === 'Runtime.consoleAPICalled' && e.params.type === 'error' ? [JSON.stringify(e.params.args.map((a) => a.value ?? a.description))] : []));
+    /** Only Chrome and Edge: a mouse that goes from one place to another with its button down. */
+    b.drag = async ([x, y], [toX, toY]) => {
+      const mouse = (type, px, py) => send('Input.dispatchMouseEvent', { type, x: px, y: py, button: 'left', buttons: 1, clickCount: 1 });
+      await mouse('mousePressed', x, y);
+      for (let i = 1; i <= 5; i += 1) await mouse('mouseMoved', x + (toX - x) * i / 5, y + (toY - y) * i / 5);
+      await mouse('mouseReleased', toX, toY);
+    };
     /** Only Chrome and Edge: another window size, and a picture of the whole page. */
     b.size = (w, h) => send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 700 });
     b.picture = async (file) => {

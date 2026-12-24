@@ -4,7 +4,7 @@ import { get } from '../lib/api.js';
 import { momentsOf, nextDate } from '../lib/time.js';
 import { ended, t, when } from '../lib/store.js';
 
-const ACTIONS = ['sign-in', 'sign-in-failed', 'sign-in-blocked', 'sign-out', 'playback', 'user-added', 'user-changed', 'password-changed', 'sessions-ended', 'role-added', 'role-changed', 'role-removed', 'settings-changed', 'brand-changed', 'cameras-changed', 'cameras-brought-back', 'locations-changed', 'locations-brought-back', 'settings-brought-back', 'camera-restarted', 'part-restarted', 'missing-confirmed', 'folder-taken-over', 'recordings-search', 'recordings-deleted', 'recordings-cleaned', 'deletion-changed', 'deletion-went-on', 'alerts-changed', 'alerts-brought-back', 'alerts-paused', 'alerts-resumed', 'report-downloaded'];
+const ACTIONS = ['sign-in', 'sign-in-failed', 'sign-in-blocked', 'sign-out', 'live', 'playback', 'user-added', 'user-changed', 'password-changed', 'sessions-ended', 'role-added', 'role-changed', 'role-removed', 'settings-changed', 'brand-changed', 'cameras-changed', 'cameras-brought-back', 'locations-changed', 'locations-brought-back', 'settings-brought-back', 'camera-restarted', 'part-restarted', 'missing-confirmed', 'folder-taken-over', 'recordings-search', 'recordings-deleted', 'recordings-cleaned', 'deletion-changed', 'deletion-went-on', 'alerts-changed', 'alerts-brought-back', 'alerts-paused', 'alerts-resumed', 'report-downloaded'];
 const entries = ref(null);
 const more = ref(false);
 const form = ref({ who: '', action: '', from: '', to: '' });
