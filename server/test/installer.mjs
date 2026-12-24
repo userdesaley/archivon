@@ -119,10 +119,10 @@ test('a firewall rule that is not there can be closed, as after switching the ac
   await new Windows().closeFirewall('archivon-does-not-exist');
 });
 
-test('only addresses that other computers can use are suggested', () => {
+test('addresses for other and for virtual computers are suggested, the real network card first', () => {
   const v4 = (address, internal = false) => ({ family: 'IPv4', address, internal });
-  const cards = { 'Ethernet 3': [v4('192.0.2.9'), { family: 'IPv6', address: 'fe80::1', internal: false }], 'VMware Network Adapter VMnet1': [v4('192.0.2.1')], 'vEthernet (WSL (Hyper-V firewall))': [v4('192.0.2.2')], 'vEthernet (Office)': [v4('192.0.2.3')], 'Wi-Fi': [v4('169.254.1.2')], Loopback: [v4('127.0.0.1', true)] }; // clean-ok: made-up
-  assert.deepEqual(new Windows().addresses(cards), ['192.0.2.9', '192.0.2.3']);
+  const cards = { 'VMware Network Adapter VMnet1': [v4('192.0.2.1')], 'Ethernet 3': [v4('192.0.2.9'), { family: 'IPv6', address: 'fe80::1', internal: false }], 'vEthernet (WSL (Hyper-V firewall))': [v4('192.0.2.2')], 'vEthernet (Office)': [v4('192.0.2.3')], 'Wi-Fi': [v4('169.254.1.2')], Loopback: [v4('127.0.0.1', true)] }; // clean-ok: made-up
+  assert.deepEqual(new Windows().addresses(cards), ['192.0.2.9', '192.0.2.1', '192.0.2.3']);
 });
 
 test('special signs in paths can not break the settings of the service', () => {

@@ -64,6 +64,20 @@ Get-FileHash .\archivon-authority.crt
 
 **To remove it** from a computer, open `certlm.msc` (or `certmgr.msc` for "Current User"), and delete "Archivon …" under Trusted Root Certification Authorities.
 
+## Virtual machines
+
+A virtual machine is another computer for Archivon. It needs the same access, address and certificate. Which address works depends on its network setting:
+
+| Network setting of the virtual machine | Address to use |
+|---|---|
+| **Bridged** | The name or the ordinary IP address of the computer with Archivon, as from any other computer |
+| **NAT**, on the same computer as Archivon | The ordinary IP address of that computer. With VMware, the address of its card VMnet8 works too |
+| **Host-only**, on the same computer | Only the address of the virtual card on the computer with Archivon, such as VMnet1 of VMware |
+
+`ipconfig` on the computer with Archivon shows all these addresses. The one that you use must be in the window "Archivon network access". VMware, VirtualBox and Hyper-V cards are filled in already when they exist, except for WSL and the "Default Switch" of Hyper-V, whose address changes with every start of Windows. Use the ordinary IP address there.
+
+If you added VMware or another one after Archivon, open the window, add the address, and save. That makes a new certificate.
+
 ## A certificate of your organisation
 
 If your organisation gives out certificates that all its computers trust already, nothing has to be installed on them. The certificate must be for the name that people type.
@@ -144,6 +158,18 @@ certutil -addstore -f Root .\archivon-authority.crt
 ```
 
 התעודה תקפה רק לשמות של מחשב ארכיבון שלך, ולא לשום אתר אחר. אם מוסיפים שם או כתובת חדשים, נוצרת תעודה חדשה וצריך להתקין אותה שוב.
+
+### מכונות וירטואליות
+
+מכונה וירטואלית היא מחשב נוסף מבחינת ארכיבון, וצריכה את אותה גישה ואת אותה תעודה. הכתובת תלויה בהגדרת הרשת שלה:
+
+| הגדרת הרשת של המכונה | הכתובת |
+|---|---|
+| **Bridged** | השם או כתובת ה־IP הרגילה של המחשב עם ארכיבון |
+| **NAT**, באותו מחשב | כתובת ה־IP הרגילה של המחשב. ב־VMware עובדת גם הכתובת של VMnet8 |
+| **Host-only**, באותו מחשב | רק הכתובת של כרטיס הרשת הווירטואלי, למשל VMnet1 |
+
+הפקודה `ipconfig` במחשב עם ארכיבון מציגה את כל הכתובות. הכתובת שבה משתמשים חייבת להופיע בחלון "גישה לארכיבון מהרשת".
 
 ### אם זה לא עובד
 

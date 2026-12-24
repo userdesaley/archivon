@@ -38,10 +38,15 @@ export class Windows {
     return { build: Number(os.release().split('.')[2]), x64: os.arch() === 'x64', net: Number(out.match(/Release\s+REG_DWORD\s+(0x[0-9a-f]+)/i)?.[1] ?? 0) };
   }
 
-  /** The addresses under which other computers may reach this one. Those of virtual computers inside it are no use. */
+  /**
+   * The addresses under which others can reach this computer: first those of real network cards, then those for virtual
+   * computers inside it. WSL and the default switch of Hyper-V are left out, because their address changes with every
+   * start of Windows, and a certificate for it would soon be wrong. From there, the address of a real card works.
+   */
   addresses(cards = os.networkInterfaces()) {
-    const usable = Object.entries(cards).filter(([name]) => !/vmware|virtualbox|vethernet \((?:wsl|default switch)|docker/i.test(name)).flatMap(([, list]) => list);
-    return usable.filter((i) => i.family === 'IPv4' && !i.internal && !i.address.startsWith('169.254.')).map((i) => i.address);
+    const usable = Object.entries(cards).filter(([name]) => !/^vethernet \((?:wsl|default switch)/i.test(name))
+      .flatMap(([name, list]) => list.filter((i) => i.family === 'IPv4' && !i.internal && !i.address.startsWith('169.254.')).map(({ address }) => ({ address, virtual: /vmware|virtualbox|vethernet/i.test(name) })));
+    return usable.sort((a, b) => a.virtual - b.virtual).map((x) => x.address);
   }
   hostName() { return os.hostname().toLowerCase(); }
 

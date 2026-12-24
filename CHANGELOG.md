@@ -3,7 +3,7 @@
 ## 1.0.3
 
 - Fixed: letting other computers in failed after the access had been switched off before.
-- The addresses of virtual network cards are no longer suggested.
+- The address of the real network card is suggested first, then those for virtual computers. Addresses that change with every start of Windows are left out.
 
 ## 1.0.2
 
