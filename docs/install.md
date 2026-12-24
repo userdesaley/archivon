@@ -21,7 +21,7 @@ Nothing else has to be installed. FFmpeg is included. MongoDB, the database, is 
 ### Compare the fingerprint
 
 ```
-Get-FileHash .\Archivon-Setup-1.0.0.exe
+Get-FileHash .\Archivon-Setup-*.exe
 ```
 
 It must be the same as in the file `.sha256` beside the download.
@@ -60,10 +60,10 @@ The service has an account of its own, `NT SERVICE\archivon`, which has no passw
 
 ## The first administrator
 
-If that step was skipped or failed, run this in the administrator window, with the number of the installed version:
+If that step was skipped or failed, run this in the administrator window:
 
 ```
-$v = 'C:\Program Files\Archivon\versions\1.0.0'
+$v = 'C:\Program Files\Archivon\versions\' + (Get-Content 'C:\Program Files\Archivon\installed.json' -Raw | ConvertFrom-Json).version
 $env:ARCHIVON_CONFIG = 'C:\ProgramData\Archivon\app.json'
 & "$v\node\node.exe" "$v\server\src\tools\users.js" add
 ```

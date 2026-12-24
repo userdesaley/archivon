@@ -40,7 +40,7 @@ Every night after 3:00, Archivon saves its database, settings, users, camera pas
 Make or check one yourself:
 
 ```
-$v = 'C:\Program Files\Archivon\versions\1.0.0'
+$v = 'C:\Program Files\Archivon\versions\' + (Get-Content 'C:\Program Files\Archivon\installed.json' -Raw | ConvertFrom-Json).version
 $env:ARCHIVON_CONFIG = 'C:\ProgramData\Archivon\app.json'
 & "$v\node\node.exe" "$v\server\src\tools\backup.js"
 & "$v\node\node.exe" "$v\server\src\tools\backup.js" --check D:\Backups\archivon-backup-20260102T010000
