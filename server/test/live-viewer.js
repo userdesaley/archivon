@@ -56,7 +56,7 @@ export async function watch(t, url, user, { keep = false } = {}) {
             const n = rest.readUInt32BE(o + 1);
             if (!v.streams.has(n)) v.streams.set(n, { bytes: 0, parts: 0, data: [] });
             const s = v.streams.get(n);
-            s.bytes += content.length; s.parts += 1; s.last = Date.now();
+            s.bytes += content.length; s.parts += 1; s.last = Date.now(); s.first ??= rest.readDoubleBE(o + 9); s.time = rest.readDoubleBE(o + 9);
             if (keep) s.data.push(Buffer.from(content));
           }
           o += HEAD + content.length;

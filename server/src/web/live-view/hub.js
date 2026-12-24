@@ -3,6 +3,7 @@ import path from 'node:path';
 import { maySee } from '../../shared/permissions.js';
 import { Follower } from './follower.js';
 import { news } from './frames.js';
+import { PieceDelay } from './piece-delay.js';
 
 export const LIVE_TIMING = {
   tickMs: 40,                 // how often the files are looked at
@@ -21,14 +22,16 @@ const LEAST_ROOM = 256 * 1024;
  * read once, and only while somebody watches it.
  */
 export class LiveHub {
-  #config; #report; #session; #audit; #limits; #log; #timing;
+  #config; #report; #session; #audit; #limits; #log; #timing; #newestEnd;
   #views = new Map(); #followers = new Map(); #timer = null; #beats = null; #noted = new Map(); #closed = false;
 
   /**
    * `report()` gives what the recorder said last: {at, cameras}. `session(token)` gives the user, or null.
-   * `limits` decides whether this computer has room for one more picture.
+   * `limits` decides whether this computer has room for one more picture. `newestEnd(id)` asks a camera that sends in
+   * pieces how far it is.
    */
-  constructor({ config, report, session, audit, limits, log, timing = {} }) {
+  constructor({ config, report, session, audit, limits, log, newestEnd = async () => null, timing = {} }) {
+    this.#newestEnd = newestEnd;
     this.#config = config; this.#report = report; this.#session = session; this.#audit = audit; this.#limits = limits; this.#log = log;
     this.#timing = { ...LIVE_TIMING, ...timing };
   }
@@ -89,12 +92,12 @@ export class LiveHub {
   }
 
   #open(view, camera, turn) {
-    view.open.set(camera.id, { turn, at: Date.now(), skipping: true, begun: false });
+    view.open.set(camera.id, { turn, skipping: false, begun: false });
     this.#limits.opened({ card: view.card, mbps: camera.mbps });
     let f = this.#followers.get(camera.id);
     if (!f) {
-      f = { id: camera.id, viewers: new Set(), end: null };
-      f.follower = new Follower({ log: this.#log, on: { begin: () => { for (const v of f.viewers) this.#begin(v, f); }, piece: (part, what) => { for (const v of f.viewers) this.#pass(v, f, part, what); } } });
+      f = { id: camera.id, viewers: new Set(), end: null, delay: camera.pieces ? new PieceDelay(() => this.#newestEnd(camera.id)) : null };
+      f.follower = new Follower({ log: this.#log, on: { begin: () => { for (const v of f.viewers) v.open.get(f.id).begun = false; }, piece: (part, what) => { for (const v of f.viewers) this.#pass(v, f, part, what); } } });
       this.#followers.set(camera.id, f);
       f.follower.follow(this.#folder(camera), camera.lastDataMs ?? 0);
     }
@@ -102,20 +105,23 @@ export class LiveHub {
     f.end = null;
     f.viewers.add(view);
     if (f.follower.stream === null || !f.follower.since.length) return;
-    this.#begin(view, f);
     view.res.cork();
+    this.#begin(view, f);
     for (const part of f.follower.since) this.#write(view, part);
     view.res.uncork();
-    view.open.get(camera.id).skipping = false;
   }
 
+  /** Right before the first full picture that this viewer gets. */
   #begin(view, f) {
     const o = view.open.get(f.id);
     o.begun = true;
-    o.skipping = true;                                           // until a full picture comes
-    const { stream, base, codec, sound, zero } = f.follower;
-    this.#tell(view, { type: 'open', id: f.id, turn: o.turn, stream, base, codec, sound, zero });
+    o.skipping = false;
+    const { stream, codec, sound } = f.follower;
+    this.#tell(view, { type: 'open', id: f.id, turn: o.turn, stream, codec, sound, zero: this.#zero(f) });
   }
+
+  /** When the time 0 of a stream was, or null when nobody knows. */
+  #zero(f) { const z = f.delay ? f.delay.zero(f.follower) : f.follower.zero; return z === null ? null : Math.round(z); }
 
   #close(view, id) {
     view.open.delete(id);
@@ -127,8 +133,7 @@ export class LiveHub {
 
   #pass(view, f, part, { picture, key }) {
     const o = view.open.get(f.id);
-    if (!o.begun) return;
-    if (picture) {
+    if (!o.begun) { if (!key || view.res.writableLength > view.room / 2) return; this.#begin(view, f); } else if (picture) {
       const waiting = view.res.writableLength;
       if (o.skipping) { if (!key || waiting > view.room / 2) return; o.skipping = false; } else if (waiting > view.room) { o.skipping = true; view.skipped += 1; return; }
     } else if (o.skipping) return;
@@ -164,7 +169,10 @@ export class LiveHub {
   #beat() {
     const now = Date.now();
     const cameras = new Map(this.#report()?.cameras.map((c) => [c.id, c]) ?? []);
-    for (const [id, f] of this.#followers) f.follower.follow(this.#folder(cameras.get(id)), cameras.get(id)?.lastDataMs ?? 0);
+    for (const [id, f] of this.#followers) {
+      f.follower.follow(this.#folder(cameras.get(id)), cameras.get(id)?.lastDataMs ?? 0);
+      if (f.viewers.size) f.delay?.look(f.follower, now);
+    }
     const worst = this.#limits.trouble() ? [...this.#views.values()].filter((v) => v.open.size).sort((a, b) => b.open.size - a.open.size)[0] : null;
     if (worst) this.#giveUp(worst);
     for (const view of this.#views.values()) {
@@ -176,7 +184,7 @@ export class LiveHub {
       this.#arrange(view);
       this.#tellCameras(view);
       const zeros = {};
-      for (const id of view.open.keys()) { const { stream, zero } = this.#followers.get(id).follower; if (stream !== null) zeros[stream] = Math.round(zero); }
+      for (const id of view.open.keys()) { const f = this.#followers.get(id); if (f.follower.stream !== null) zeros[f.follower.stream] = this.#zero(f); }
       const beat = news({ type: 'beat', now, zeros, slow: view.skipped });
       view.skipped = 0;
       if (view.probing) continue;

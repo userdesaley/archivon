@@ -7,8 +7,8 @@ import { ROOT } from '../../shared/paths.js';
 const TOOL = path.join(ROOT, 'server', 'native', 'bin', 'ArchivonCards.exe');
 export const LIMIT_TIMING = { lookMs: 2_000, keep: 5, calmMs: 30_000, apartMs: 5_000 };
 /** Shares of what this computer has, never numbers of pictures or megabits. */
-const FULL = { cpu: 0.85, loop: 0.7, free: 0.05 };
-const TROUBLE = { cpu: 0.95, loop: 0.9, free: 0.03 };
+const FULL = { cpu: 0.85, loop: 0.7 };
+const TROUBLE = { cpu: 0.95, loop: 0.9 };
 const USUAL_MBPS = 4;                                             // for a camera that was not measured yet
 
 /** Measures this computer: how busy its processor, the web part, its memory and its network cards are. */
@@ -83,10 +83,11 @@ export class PcLimits {
     // What was opened a moment ago is not in the measurement yet. It counts by what its camera sends.
     const now = this.#clock();
     for (const [card, list] of this.#added) this.#added.set(card, list.filter((x) => now - x.at < 3 * this.#timing.lookMs));
-    if (this.#over(FULL)) this.#badAt = now;
+    if (this.#over(FULL, 1)) this.#badAt = now;
   }
 
-  #over({ cpu, loop, free }) { const n = this.#now; return n !== null && (n.cpu > cpu || n.loop > loop || n.free < free); }
+  /** Of the memory a third of the usual limit may still be used before open pictures are closed. */
+  #over({ cpu, loop }, part) { const n = this.#now; return n !== null && (n.cpu > cpu || n.loop > loop || n.free < (this.#config.live.freeMemory / 100) * part); }
 
   #card(address) {
     const plain = address.replace(/^::ffff:/, '');
@@ -110,7 +111,7 @@ export class PcLimits {
   /** Is it so bad that an open picture must go? Not more often than every few seconds, so that each step can show its effect. */
   trouble() {
     const now = this.#clock();
-    if (!this.#over(TROUBLE) || now - this.#gaveAt < this.#timing.apartMs) return false;
+    if (!this.#over(TROUBLE, 1 / 3) || now - this.#gaveAt < this.#timing.apartMs) return false;
     this.#gaveAt = now;
     this.#badAt = now;
     return true;

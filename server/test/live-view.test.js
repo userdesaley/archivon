@@ -10,7 +10,8 @@ import { Database } from '../src/shared/database.js';
 import { createApp } from '../src/web/app.js';
 import { Joiner, PACKET, readTables } from '../src/web/live-view/joiner.js';
 import { PcLimits } from '../src/web/live-view/limits.js';
-import { ADMIN, cleanup, makeVideo, settings, startDatabase, tempDir, waitFor as waitLong } from './helpers.js';
+import { PieceDelay, readPlaylist } from '../src/web/live-view/piece-delay.js';
+import { ADMIN, camera, cleanup, makeVideo, settings, signIn, startDatabase, tempDir, waitFor as waitLong } from './helpers.js';
 import { recordAlong, roomy, said, watch } from './live-viewer.js';
 
 const waitFor = (what, check, limitMs = 15_000) => waitLong(what, check, limitMs);
@@ -58,14 +59,16 @@ describe('live view', { concurrency: 4 }, () => {
     const v = await c.watch({ keep: true });
     await v.wish(['gate']);
     await waitFor('several files', () => readdirSync(c.film.gate.runDir).length >= 5 && v.open.has('gate'), 20_000);
-    const { stream, base, codec, sound } = v.open.get('gate');
+    const { stream, codec, sound } = v.open.get('gate');
     assert.deepEqual([codec, sound], ['h264', false]);
     const file = path.join(tempDir(t), 'joined.ts');
-    writeFileSync(file, Buffer.concat(v.streams.get(stream).data));
+    const { data, first, time } = { ...v.streams.get(stream) };
+    writeFileSync(file, Buffer.concat(data));
     const times = await timesOf(file);
     assert.ok(times.length > 120, `${times.length} pictures`);
     times.slice(1).forEach((x, i) => assert.ok(Math.abs(x - times[i] - 0.04) < 0.002, `picture ${i} came after ${x - times[i]} s`));
-    assert.ok(Math.abs(times[0] - base / 90_000) < 0.01);
+    assert.ok(Math.abs(times[0] - first / 90_000) < 0.01);
+    assert.ok(Math.abs(times.at(-1) - time / 90_000) < 0.1);
     assert.equal(v.news.filter((n) => n.type === 'open').length, 1, 'the change of the file is not a new beginning');
     assert.deepEqual(c.errors, []);
   });
@@ -236,18 +239,47 @@ describe('live view', { concurrency: 4 }, () => {
     await waitFor('all again', () => many.alive().length === 3);
   });
 
-  test('the time of the pictures: a camera that sends in pieces is further behind', async (t) => {
+  test('the browser learns when each picture was made', async (t) => {
     const c = await create(t, ['gate']);
     const v = await c.watch();
     await v.wish(['gate']);
     await waitFor('pictures', () => v.alive().length);
-    const { base, stream } = v.open.get('gate');
-    const began = Date.now();
+    const { stream } = v.open.get('gate');
     await wait(2_000);
-    const zero = v.news.findLast((n) => n.type === 'beat').zeros[stream];
-    // The first picture that came was made a moment before it was asked for: at most the second since a full picture.
-    const made = zero + base / 90;
-    assert.ok(made < began + 100 && made > began - 2_500, `${began - made} ms`);
+    const { zeros, now } = v.news.findLast((n) => n.type === 'beat');
+    const s = v.streams.get(stream);
+    const late = [Date.now() - (zeros[stream] + s.time / 90), now - (zeros[stream] + s.first / 90)];
+    assert.ok(late[0] > -50 && late[0] < 600, `the newest picture is ${late[0]} ms old`);
+    assert.ok(late[1] > 2_000 && late[1] < 5_000, `the first one was the newest full picture then, now ${late[1]} ms old`);
+  });
+
+  test('layouts belong to one user, keep their boxes, and never tell about a camera that the user may not see', async (t) => {
+    const c = await create(t);
+    writeFileSync(path.join(c.config.dataDir, 'sources.json'), JSON.stringify(['gate', 'yard', 'roof'].map((slug, i) => camera(5_000 + i, { id: `0000000${i}-0000-4000-8000-000000000000`, slug, name: slug, groups: [slug === 'yard' ? 'south' : 'north'] }))));
+    const [gate, yard, roof] = [0, 1, 2].map((i) => `0000000${i}-0000-4000-8000-000000000000`);
+    await c.accounts.addRole({ id: 'north', name: 'North', permissions: ['live.view'], groups: ['north'] });
+    await c.accounts.addUser({ username: 'dana', password: PASSWORD, role: 'north' });
+    const as = async (user) => { const cookie = await signIn(c.url, user); return async (what, value) => { const r = await fetch(`${c.url}api/live/layouts${what}`, { headers: { cookie, 'content-type': 'application/json', 'x-archivon': '1' }, ...(value ? { method: 'POST', body: JSON.stringify(value) } : {}) }); return { status: r.status, ...await r.json() }; }; };
+    const [admin, dana] = [await as(ADMIN), await as({ username: 'dana', password: PASSWORD })];
+    assert.deepEqual(await admin(''), { status: 200, layouts: [], last: null });
+    const { id } = await admin('/save', { name: ' Night ', kind: '4', boxes: [gate, null, yard, gate, roof] });
+    await admin('/last', { kind: '1', boxes: [yard, null, gate, roof], layout: id });
+    const mine = await admin('');
+    assert.deepEqual(mine.layouts, [{ id, name: 'Night', kind: '4', boxes: [gate, null, yard, null] }], 'only what fits, and each camera once');
+    assert.deepEqual([mine.last.kind, mine.last.boxes, mine.last.layout], ['1', [yard, null, gate, roof], id], 'what does not fit now is not forgotten');
+    assert.deepEqual((await admin('/save', { name: 'Night', kind: '4', boxes: [] })).issues, [{ field: 'name', code: 'taken' }]);
+    assert.equal((await admin('/save', { id, name: 'Day', kind: '9', boxes: [roof] })).id, id);
+    assert.deepEqual((await dana('')).layouts, []);
+    for (const what of [{ id, name: 'x', kind: '4', boxes: [] }]) assert.equal((await dana('/save', what)).status, 404);
+    assert.equal((await dana('/remove', { id })).status, 404);
+    const own = await dana('/save', { name: 'Night', kind: '4', boxes: [yard, gate] });
+    assert.deepEqual((await dana('')).layouts, [{ id: own.id, name: 'Night', kind: '4', boxes: [null, gate] }]);
+    await c.db.layouts.updateOne({ _id: own.id }, { $set: { boxes: [gate, yard] } });      // she may have seen it before
+    assert.ok(!JSON.stringify(await dana('')).includes(yard));
+    for (const bad of [{ kind: '5', boxes: [] }, { kind: '4', boxes: 'x' }, { kind: '4', boxes: Array(17).fill(null) }, { kind: '4', boxes: [1] }, { kind: 'constructor', boxes: [] }]) assert.equal((await admin('/last', bad)).status, 400);
+    for (const [name, code] of [['', 'missing'], ['x'.repeat(61), 'invalid'], [7, 'missing']]) assert.equal((await admin('/save', { name, kind: '4', boxes: [] })).issues[0].code, code);
+    assert.equal((await admin('/remove', { id })).status, 200);
+    assert.deepEqual((await admin('')).layouts, []);
   });
 
   test('roles that may watch recordings get live view once, and it stays away when it was taken', async (t) => {
@@ -297,7 +329,7 @@ test('the limits come from what this computer has, not from fixed numbers', () =
   const gigabit = { addresses: ['192.0.2.10'], speed: 1e9, wireless: false, out: 0, in: 0 };
   const seen = { cpu: 0.2, loop: 0.1, free: 0.4, cards: [gigabit] };
   let now = 0;
-  const limits = (config = { live: { share: 75 } }) => { const l = new PcLimits({ config, measure: { start() {}, stop() {}, look: () => ({ ...seen, cards: seen.cards.map((c) => ({ ...c })) }) }, clock: () => now }); l.start(); return l; };
+  const limits = (config = { live: { share: 75, freeMemory: 15 } }) => { const l = new PcLimits({ config, measure: { start() {}, stop() {}, look: () => ({ ...seen, cards: seen.cards.map((c) => ({ ...c })) }) }, clock: () => now }); l.start(); return l; };
   /** How many pictures of 4 Mbps fit, one after the other. */
   const fits = (l, card = '192.0.2.10') => { let n = 0; while (n < 1_000 && !l.whyNot({ card, mbps: 4 })) { l.opened({ card, mbps: 4 }); n += 1; } return n; };
   const fresh = (config) => { const l = limits(config); l.look(); const n = fits(l); l.stop(); return n; };
@@ -309,7 +341,7 @@ test('the limits come from what this computer has, not from fixed numbers', () =
   gigabit.speed = 1e9;
   gigabit.out = 5e8;
   assert.equal(fresh(), 62, 'recordings on their way to a network drive count');
-  assert.equal(fresh({ live: { share: 50 } }), 0, 'an administrator can make it stricter');
+  assert.equal(fresh({ live: { share: 50, freeMemory: 15 } }), 0, 'an administrator can make it stricter');
   Object.assign(gigabit, { out: 0, wireless: true });
   assert.equal(fresh(), 93);
   gigabit.wireless = false;
@@ -338,8 +370,38 @@ test('the limits come from what this computer has, not from fixed numbers', () =
   now += 31_000;
   p.look();
   assert.equal(p.whyNot({ card: '192.0.2.10', mbps: 4 }), null);
-  seen.free = 0.04;
+  seen.free = 0.14;
   p.look();
   assert.equal(p.whyNot({ card: '127.0.0.1', mbps: 4 }), 'busy', 'memory counts for everybody');
+  assert.equal(p.trouble(), false);
+  seen.free = 0.04;
+  p.look();
+  assert.equal(p.trouble(), true);
   p.stop();
+});
+
+test('how late an HLS camera is, comes from its own list', async () => {
+  const list = (first, n, s, time = true) => `#EXTM3U\n#EXT-X-TARGETDURATION:${s}\n${Array.from({ length: n }, (_, i) => `${time && i === 0 ? `#EXT-X-PROGRAM-DATE-TIME:${new Date(first).toISOString()}\n` : ''}#EXTINF:${s}.000,\np${i}.ts\n`).join('')}`;
+  assert.equal(readPlaylist(list(1_000_000, 3, 6)).end, 1_018_000);
+  assert.equal(readPlaylist(list(1_000_000, 3, 6, false)).end, null);
+  assert.equal(readPlaylist('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlow/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2\nhigh.m3u8').next, 'low/index.m3u8');
+  assert.equal(readPlaylist('<html>').end, null);
+  // A camera whose pieces of 6 s come `late` after they were made. The recorder has the newest one half of the time.
+  for (const [late, clock, right] of [[12_000, 0, 12_000], [1_000, 0, 1_000], [12_000, 3_600_000, null], [2_000, 9_000, null]]) {
+    const start = Date.now() - 100_000;
+    const follower = { stream: 1, last: 0, zero: start + late };
+    let piece = 10;
+    const delay = new PieceDelay(async () => start + clock + piece * 6_000);
+    for (let i = 0; i < 6; i += 1) {
+      follower.last = (piece - (i % 2)) * 6_000 * 90;
+      delay.look(follower, Infinity);
+      await wait(1);
+      piece += 1;
+    }
+    const zero = delay.zero(follower);
+    assert.equal(zero === null ? null : follower.zero - zero, right);
+    follower.stream = 2;                                         // the camera begins anew
+    delay.look(follower, Infinity);
+    assert.equal(delay.zero(follower), follower.zero);
+  }
 });

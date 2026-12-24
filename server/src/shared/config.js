@@ -65,6 +65,8 @@ const schema = z.strictObject({
   live: z.strictObject({
     // How much of a network card may be in use, in percent, so that one more live picture is still opened.
     share: z.int().min(10).max(95).default(75),
+    // How much of the memory of this computer must be free for it, in percent.
+    freeMemory: z.int().min(1).max(50).default(15),
   }).prefault({}),
   access: z.strictObject({
     // A user must sign in again after this many hours without use, and after this many days in any case.

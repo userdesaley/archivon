@@ -71,6 +71,7 @@ export class Database {
       { key: { missingSince: 1 }, partialFilterExpression: { state: 'missing' } },
     ]);
     await this.changes.createIndex({ kind: 1, _id: -1 });
+    await this.layouts.createIndex({ user: 1, name: 1 });
     await this.alerts.createIndexes([{ key: { startedAt: -1 } }, { key: { 'cameras.id': 1, startedAt: -1 } }, { key: { expiresAt: 1 }, expireAfterSeconds: 0 }]);
     this.#prepared = true;
   }

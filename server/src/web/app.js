@@ -11,7 +11,9 @@ import { Documents, SaveError } from './documents.js';
 import { FileError } from './files.js';
 import { LastHour } from './last-hour.js';
 import { LiveHub } from './live-view/hub.js';
+import { Layouts } from './live-view/layouts.js';
 import { PcLimits } from './live-view/limits.js';
+import { newestEnd } from './live-view/piece-delay.js';
 import { routes } from './routes.js';
 
 export const PUBLIC_DIR = path.join(ROOT, 'server', 'public');
@@ -50,9 +52,16 @@ export function createApp({ basePath, accounts, db, config, getState, ask, log, 
   const lastHour = db ? new LastHour({ db, documents }) : null;
   // It only looks at the state when somebody starts it. Without that the list stays as it is.
   const alerts = new Alerts({ config, db, log, getState, getHour: lastHour && (() => lastHour.get()) });
-  const live = accounts && new LiveHub({ config, log, report: () => getState().reports.cameras, session: (token) => accounts.session(token), audit: (entry) => accounts.audit(entry), limits: limits ?? new PcLimits({ config, log }), timing: liveTiming });
+  const secrets = new Secrets(config.dataDir);
+  const live = accounts && new LiveHub({ config, log, report: () => getState().reports.cameras, session: (token) => accounts.session(token), audit: (entry) => accounts.audit(entry), limits: limits ?? new PcLimits({ config, log }), timing: liveTiming, async newestEnd(id) {
+    const source = (await documents.read('cameras')).value.find((x) => x.id === id);
+    if (source?.protocol !== 'hls') return null;
+    await secrets.load();
+    return newestEnd(source, secrets.get(id), config.dataDir);
+  } });
+  const layouts = db && new Layouts({ db, cameras: async () => (await documents.read('cameras')).value });
   const context = {
-    live, brand, secrets: new Secrets(config.dataDir), folderSecrets: new Secrets(config.dataDir, 'folder-secrets'), documents, lastHour, alerts, accounts, db, config, getState, ask, log, fileTiming,
+    live, layouts, brand, secrets, folderSecrets: new Secrets(config.dataDir, 'folder-secrets'), documents, lastHour, alerts, accounts, db, config, getState, ask, log, fileTiming,
     ip: (req) => (req.socket.remoteAddress ?? '').replace(/^::ffff:/, ''),
     token: tokenOf,
     setCookie(res, token) {

@@ -22,11 +22,12 @@ const shared = Buffer.allocUnsafe(BLOCK);
 export class Follower {
   #dir = null; #on; #log; #handle = null; #name = null; #at = 0; #rest = 0; #keep = Buffer.alloc(PACKET);
   #joiner = null; #tables = null; #busy = false; #looked = 0; #fed = 0; #closed = false; #size = 0; #parts = []; #oldAfter = 0;
-  /** The number of the stream, or null while there is none. */
+  /** The number of the stream, or null while there is none. Another number means that a player must begin anew. */
   stream = null;
   /** Everything since the last full picture, so that a new viewer sees something at once. */
   since = [];
-  base = 0;
+  /** The time of the newest picture, in the unit of MPEG-TS. */
+  last = null;
   bytes = 0;
 
   constructor({ on, log }) { this.#on = on; this.#log = log; }
@@ -43,8 +44,8 @@ export class Follower {
 
   /** The folder of the recording that runs now, or null. `quietMs`: how long ago the camera sent something. */
   follow(dir, quietMs = 0) {
-    this.#oldAfter = quietMs > 2_500 ? quietMs : 0;
     if (dir === this.#dir) return;
+    this.#oldAfter = quietMs;                                    // what is in the file already is at least this old
     this.#dir = dir;
     this.#name = null;
     this.#end();
@@ -67,7 +68,7 @@ export class Follower {
   close() { this.#closed = true; if (!this.#busy) this.#release(); this.since = []; this.#size = 0; this.stream = null; }
 
   #release() { const h = this.#handle; this.#handle = null; h?.close().catch(() => {}); }
-  #end() { this.#release(); this.#joiner = null; this.#tables = null; this.stream = null; this.since = []; this.#size = 0; this.#rest = 0; this.#parts = []; }
+  #end() { this.#release(); this.#joiner = null; this.#tables = null; this.stream = null; this.since = []; this.last = null; this.#size = 0; this.#rest = 0; this.#parts = []; }
   #lost(e) {
     if (!['ENOENT', 'EBADF'].includes(e.code)) this.#log.warn(e, 'live view lost its place in a recording');
     this.#name = null;
@@ -152,16 +153,15 @@ export class Follower {
       starts.splice(0, first);
       from = starts[0].at;
       this.stream = streams += 1;
-      this.base = starts[0].time;
       this.#on.begin();
     }
     const head = starts[0]?.at ?? b.length;
     if (head > from) this.#give(b.subarray(from, head), false, false);
-    starts.forEach((s, i) => this.#give(b.subarray(s.at, starts[i + 1]?.at ?? b.length), true, s.key));
+    starts.forEach((s, i) => { this.last = s.time; this.#give(b.subarray(s.at, starts[i + 1]?.at ?? b.length), true, s.key); });
   }
 
   #give(part, picture, key) {
-    const f = frame(VIDEO, this.stream, key ? Buffer.concat([this.#tables.tables, part]) : part);
+    const f = frame(VIDEO, this.stream, key ? Buffer.concat([this.#tables.tables, part]) : part, this.last);
     if (key) { this.since = []; this.#size = 0; }
     this.#add(f);
     this.#on.piece(f, { picture, key });
