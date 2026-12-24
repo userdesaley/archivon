@@ -70,7 +70,7 @@ $env:ARCHIVON_CONFIG = 'C:\ProgramData\Archivon\app.json'
 
 ## The certificate
 
-Other computers can open Archivon only with HTTPS.
+Other computers can open Archivon only with HTTPS. [Open Archivon from other computers](other-computers.md) explains it step by step, also how to bring the certificate to them and how to turn it on later.
 
 - **If your organisation gives out certificates, use one of those.** It must be for the name that people type. Give the installer the PFX file, or the certificate and key as PEM files. When you replace the files later, Archivon takes the new ones within seconds, without a restart.
 - **Otherwise Archivon makes its own.** Browsers trust it only after you installed the file `C:\Program Files\Archivon\for other computers\archivon-authority.crt` once on each computer, as a "Trusted Root Certification Authority". It can vouch only for the names of this server, not for any other website. It is renewed by itself.

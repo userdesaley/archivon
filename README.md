@@ -30,6 +30,7 @@ The cameras and pictures here are made up.
 Archivon comes as one Setup file. It includes FFmpeg and fetches MongoDB by itself. It runs as a Windows service with HTTPS, a nightly backup, and updates that go back by themselves when something is wrong.
 
 - [Install](docs/install.md): what you need, the installer, certificates, storage folders
+- **[Open it from other computers](docs/other-computers.md)** · [ממחשבים אחרים](docs/other-computers.md#עברית): the address, HTTPS, and how to bring the certificate to them
 - [Operate](docs/operate.md): updates, backup and restore, finding a fault
 
 ## Try it and develop
