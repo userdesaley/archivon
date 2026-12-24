@@ -25,7 +25,7 @@ Write `https`, not `http`. Everybody signs in with a user of their own, which an
 
 The window then shows the address for the other computers and the certificate file, with a button to show it. When something fails, everything stays as it was. The same window also turns the access off again.
 
-This needs version 1.0.3 or later. Without a window: `install.ps1 network on`, or `off`.
+This needs version 1.0.4 or later. Without a window: `install.ps1 network on`, or `off`.
 
 ## 2. Bring the certificate to the other computers
 
@@ -134,7 +134,7 @@ Phones and tablets were not tried.
 2. בודקים את השמות. שם המחשב וכתובת ה־IP שלו כבר מופיעים.
 3. לוחצים "שמירה". ארכיבון מופעל מחדש, וההקלטה נעצרת לכמה שניות.
 
-החלון מציג אז את הכתובת למחשבים האחרים ואת קובץ התעודה. אם משהו נכשל, הכול נשאר כמו שהיה. באותו חלון אפשר גם לבטל את הגישה. נדרשת גרסה 1.0.3 ומעלה.
+החלון מציג אז את הכתובת למחשבים האחרים ואת קובץ התעודה. אם משהו נכשל, הכול נשאר כמו שהיה. באותו חלון אפשר גם לבטל את הגישה. נדרשת גרסה 1.0.4 ומעלה.
 
 ### 2. להעביר את התעודה למחשבים האחרים
 

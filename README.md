@@ -197,7 +197,7 @@ A file is called, for example, `gate-north\2026-12-18\gate-north_20261218T213000
 
 **Archivon never deletes a stored recording.** It removes its working copy of a file after the stored copy is complete.
 
-**If you use a cleanup tool:** let it work in the storage folder, never in the working folder, and include `.ts` files. Archivon compares the folder with its database every 6 hours and marks what is gone. It marks nothing when the folder can't be reached, when the file `.nvr-location` in it is missing or wrong, or when more than 20 % is missing at once. If that was on purpose, confirm it on the storage screen.
+**If you use a cleanup tool:** let it work in the storage folder, never in the working folder, and include `.ts` files. Archivon compares the folder with its database every 6 hours and marks what is gone. It marks nothing when the folder can't be reached, when the file `.nvr-location` in it is missing or wrong, or when more than 20 % is missing at once. If that was on purpose, confirm it on the storage screen. A folder of an earlier installation can be taken over there, too.
 
 ## Take over an older recording system
 

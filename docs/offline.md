@@ -30,7 +30,7 @@ Copy both files into **the same folder** on the other computer, for example with
 
 ```
 C:\Install\
-    Archivon-Setup-1.0.1.exe
+    Archivon-Setup-….exe
     mongodb-windows-x86_64-8.2.5.zip
 ```
 

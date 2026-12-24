@@ -91,6 +91,14 @@ The password is kept encrypted and is never shown again. After a wrong one Archi
 
 The way with `install.ps1 account` still works, for organisations that want the whole service to run with an account of theirs.
 
+## Installing again
+
+**To keep everything,** answer "No" when the removal asks about settings and users. The next installation then takes up the settings, users, storage folders and the list of recordings.
+
+**After a completely new installation,** add the storage folder again on the Storage screen. If it says that the folder has the mark of another installation, press **Use this folder**. Archivon keeps a small file, `.nvr-location`, in each storage folder, so that two of them never record into the same one. Confirm only when no other Archivon uses the folder. No recording is deleted or changed.
+
+A new installation doesn't list the recordings of an earlier one, because that list was in the earlier database. The files stay in the folder and can be played with a video player. To have them in the list, restore a backup, see [Operate Archivon](operate.md).
+
 ## Virus scanners
 
 Scanners that check every new file slow recording down and can hold files. Ask whoever is responsible whether the working folder and `C:\ProgramData\Archivon\database` may be left out. Decide this together, because it is also a gap.
