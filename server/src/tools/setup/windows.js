@@ -38,7 +38,11 @@ export class Windows {
     return { build: Number(os.release().split('.')[2]), x64: os.arch() === 'x64', net: Number(out.match(/Release\s+REG_DWORD\s+(0x[0-9a-f]+)/i)?.[1] ?? 0) };
   }
 
-  addresses() { return Object.values(os.networkInterfaces()).flat().filter((i) => i.family === 'IPv4' && !i.internal).map((i) => i.address); }
+  /** The addresses under which other computers may reach this one. Those of virtual computers inside it are no use. */
+  addresses(cards = os.networkInterfaces()) {
+    const usable = Object.entries(cards).filter(([name]) => !/vmware|virtualbox|vethernet \((?:wsl|default switch)|docker/i.test(name)).flatMap(([, list]) => list);
+    return usable.filter((i) => i.family === 'IPv4' && !i.internal && !i.address.startsWith('169.254.')).map((i) => i.address);
+  }
   hostName() { return os.hostname().toLowerCase(); }
 
   async freeBytes(folder) {
@@ -134,5 +138,6 @@ export class Windows {
     await this.#powershell('New-NetFirewallRule -DisplayName $env:A_NAME -Group "Archivon" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $env:A_PORT -RemoteAddress ($env:A_FROM -split ",") | Out-Null', { A_NAME: this.ruleName(service), A_PORT: String(port), A_FROM: from.join(',') });
   }
 
-  async closeFirewall(service) { await this.#powershell('Get-NetFirewallRule -DisplayName $env:A_NAME -ErrorAction SilentlyContinue | Remove-NetFirewallRule', { A_NAME: this.ruleName(service) }); }
+  /** No rule is fine, too. PowerShell would end with an error when it only looks for one that is not there. */
+  async closeFirewall(service) { await this.#powershell('$r = @(Get-NetFirewallRule -DisplayName $env:A_NAME -ErrorAction SilentlyContinue); if ($r.Count) { $r | Remove-NetFirewallRule }; exit 0', { A_NAME: this.ruleName(service) }); }
 }

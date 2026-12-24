@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.3
+
+- Fixed: letting other computers in failed after the access had been switched off before.
+- The addresses of virtual network cards are no longer suggested.
+
 ## 1.0.2
 
 - "Archivon network access" in the Start menu and at the icon near the clock: let other computers in or keep them out, and see the address and the certificate file, without editing a file.
