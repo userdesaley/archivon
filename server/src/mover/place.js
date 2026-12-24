@@ -55,17 +55,28 @@ export class Place {
       const noMarker = e.code === 'ENOENT' && e.syscall === 'open';
       if (!noMarker) throw new PlaceError(stateFor(e), `the folder can not be opened (${e.code})`);
       if (!firstUse) throw new PlaceError('marker-missing', `the file ${MARKER} is missing`);
-      const mark = { note: 'Archivon keeps recordings here. Do not remove this file.', installation: this.#owner, location: this.#id };
-      try {
-        await writeWhole(path.join(this.#root, MARKER), `${JSON.stringify(mark, null, 2)}\n`);
-      } catch (w) {
-        throw new PlaceError(stateFor(w), `the folder can not be written (${w.code})`);
-      }
+      await this.mark();
       return;
     }
     let mark = {};
     try { mark = JSON.parse(text); } catch { /* not ours */ }
+    // This Archivon used the folder before, and somebody took it off the list and added it again.
+    if (firstUse && mark?.installation === this.#owner && mark.location !== this.#id) { await this.mark(); return; }
     if (mark?.location !== this.#id || mark?.installation !== this.#owner) throw new PlaceError('marker-wrong', `${MARKER} belongs to another installation or folder`);
+  }
+
+  /**
+   * Makes the folder this one's. When it had the marker of another Archivon, that one finds out and writes nothing there
+   * any more, so there are never two.
+   */
+  async mark() {
+    this.#mayWrite();
+    const mark = { note: 'Archivon keeps recordings here. Do not remove this file.', installation: this.#owner, location: this.#id };
+    try {
+      await writeWhole(path.join(this.#root, MARKER), `${JSON.stringify(mark, null, 2)}\n`);
+    } catch (w) {
+      throw new PlaceError(stateFor(w), `the folder can not be written (${w.code})`);
+    }
   }
 
   async space() {

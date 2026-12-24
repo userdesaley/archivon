@@ -445,7 +445,7 @@
   "check.willBeMade": "The folder does not exist yet. It is made after saving.",
   "check.noRights": "The folder exists, but there is no right to write in it.",
   "check.notThere": "The folder can't be reached. Check the path and the connection to the server.",
-  "check.foreign": "The folder belongs to another installation or to another folder of the list.",
+  "check.foreign": "The folder has the mark of another installation. You can save it, and then press \"Use this folder\".",
   "error.csv-empty": "No cameras were found in the file. The first line must have the names of the columns.",
   "error.csv-columns": "Columns are missing. At least name and address are needed, and for UDP cameras the port.",
   "error.csv-long": "The file is too long. Up to 500 cameras can be imported at once.",
@@ -686,5 +686,11 @@
   "folder.no-rights": "No right to write",
   "folder.login-wrong": "Wrong user name or password for the network folder",
   "folder.login-missing": "The password for the network folder is missing",
-  "folder.login-refused": "The server does not let this user in"
+  "folder.login-refused": "The server does not let this user in",
+  "storage.adopt": "Use this folder",
+  "storage.adoptWhy": "The folder has the mark of another installation, or the mark is missing. This happens after installing again.",
+  "storage.adoptAsk": "Confirm this only when no other system records into this folder now, and it is the right disk.",
+  "storage.adoptNote": "No recording is deleted or changed. If another system still uses the folder, it stops writing there.",
+  "storage.adopted": "The folder now belongs to this system.",
+  "audit.folder-taken-over": "Storage folder taken over"
 }

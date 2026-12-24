@@ -403,6 +403,31 @@ describe('indexing and storage', { concurrency: 5 }, () => {
     await unchanged('all is back');
   });
 
+  test('a folder of an Archivon that is gone can be taken over, and one that was taken off the list comes back by itself', async (t) => {
+    const c = await create(t);
+    const marker = path.join(c.root, '.nvr-location');
+    const kept = path.join(c.root, 'old recording.ts');
+    mkdirSync(c.root);
+    writeFileSync(kept, 'x');
+    writeFileSync(marker, JSON.stringify({ installation: 'gone', location: FOLDER }));
+    c.put(0);
+    await c.go();
+    await waitFor('the state', () => c.place()?.state === 'marker-wrong');
+    await wait(500);
+    assert.equal(JSON.parse(readFileSync(marker, 'utf8')).installation, 'gone', 'never without being asked');
+    await c.mover.adopt(FOLDER);
+    await waitFor('the folder', () => c.place()?.state === 'ok');
+    await c.stored(1);
+    assert.notEqual(JSON.parse(readFileSync(marker, 'utf8')).installation, 'gone');
+    assert.equal(readFileSync(kept, 'utf8'), 'x');
+    await assert.rejects(c.mover.adopt(FOLDER), { code: 'folder-not-ready' });
+
+    // The same folder again, as after "Remove from the list" and "Add folder".
+    c.save([{ ...c.list[0], id: OTHER }]);
+    await waitFor('the folder under its new number', () => c.place(OTHER)?.state === 'ok');
+    assert.equal(JSON.parse(readFileSync(marker, 'utf8')).location, OTHER);
+  });
+
   test('a dead server does not hold up the other folder', async (t) => {
     const c = await create(t);
     c.save([...c.list, { id: OTHER, name: 'Dead', root: '\\\\192.0.2.1\\x' }]); // clean-ok: a made-up share

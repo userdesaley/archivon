@@ -64,6 +64,9 @@ async function askRemove() {
 }
 async function remove() { await post('api/locations/remove', { id: asked.value.id, version: version.value }); editing.value.close(); say('storage.removed'); await refresh(); }
 async function compare(f) { try { await post('api/locations/compare', { id: f.id }); say('storage.comparing'); await load(); } catch (e) { if (!ended(e)) say(`error.${e.code}`, true); } }
+const adopting = ref(null);
+function askAdopt(f) { asked.value = { id: f.id, name: f.name, root: f.root }; adopting.value.open(); }
+async function adopt() { await post('api/locations/adopt', { id: asked.value.id }); say('storage.adopted'); await refresh(); }
 function askConfirm(f) { asked.value = { id: f.id, name: f.name, ...f.status.tooMany }; confirming.value.open(); }
 async function confirm() { await post('api/locations/confirm-missing', { id: asked.value.id, token: asked.value.token }); say('storage.confirmed'); await load(); }
 onMounted(load);
@@ -81,6 +84,7 @@ onMounted(load);
         <div><h2><bdi>{{ f.name }}</bdi></h2><p class="soft break"><bdi dir="ltr" class="mono">{{ f.root }}</bdi><span v-if="f.default"> · {{ t('storage.default') }}</span></p><p v-if="f.readOnly" class="soft">{{ t('storage.old') }}</p></div>
         <StateMark :look="lookOf(f)" :text="t(`folder.${textOf(f)}`)" />
       </div>
+      <p v-if="stateOf(f).startsWith('marker-')" class="notice">{{ t('storage.adoptWhy') }} <button v-if="manage" type="button" @click="askAdopt(f)">{{ t('storage.adopt') }}</button></p>
       <template v-if="!lost && f.status">
         <p v-for="w in f.status.warnings" :key="w" class="notice">{{ t(`warning.${w}`) }}</p>
         <div v-if="f.status.total !== null"><PhraseText name="folder.free" :values="{ free: bytes(f.status.free), total: bytes(f.status.total) }" /><div class="bar" aria-hidden="true"><span :style="{ width: `${(1 - f.status.free / f.status.total) * 100}%` }"></span></div></div>
@@ -124,6 +128,11 @@ onMounted(load);
     <p>{{ t('storage.removeAsk') }}</p>
     <p v-if="asked.files" class="notice">{{ t('storage.removeFiles', { files: number(asked.files) }) }}</p>
     <p v-if="asked.cameras" class="notice">{{ t('storage.removeCameras', { cameras: number(asked.cameras) }) }}</p>
+  </FormDialog>
+  <FormDialog ref="adopting" action="storage.adopt" :title="`${t('storage.adopt')}: ${asked.name}`" :save="adopt">
+    <p class="break"><bdi dir="ltr" class="mono">{{ asked.root }}</bdi></p>
+    <p>{{ t('storage.adoptAsk') }}</p>
+    <p class="soft">{{ t('storage.adoptNote') }}</p>
   </FormDialog>
   <FormDialog ref="confirming" action="storage.confirm" :title="`${t('storage.confirm')}: ${asked.name}`" :save="confirm">
     <p>{{ t('storage.confirmAsk', { missing: number(asked.missing ?? 0), checked: number(asked.checked ?? 0) }) }}</p>

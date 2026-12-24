@@ -255,6 +255,11 @@ export function deviceRoutes(c, { change, read, versions }) {
       }
       return ask('mover', 'check-folder', { root: folder.root, id: folder.id, readOnly: value.some((l) => l.id === id && l.readOnly), login: user, secret: secret === undefined ? folderSecrets.get(id) : secret }, 70_000);
     }),
+    change('/api/locations/adopt', 'storage.manage', async ({ id }, who) => {
+      const { name } = await folderNow(id);
+      await ask('mover', 'adopt', { id }, 60_000);
+      await accounts.audit({ ...who, action: 'folder-taken-over', detail: { folder: name } });
+    }),
     change('/api/locations/compare', 'storage.manage', async ({ id }) => { await folderNow(id); return ask('mover', 'compare', { id }); }),
     change('/api/locations/confirm-missing', 'storage.manage', async ({ id, token }, who) => {
       const { name } = await folderNow(id);

@@ -13,6 +13,7 @@ import { parseConfig } from '../../shared/config.js';
 import { Database } from '../../shared/database.js';
 import { ownUri } from '../../shared/own-database.js';
 import { writeWhole } from '../../shared/write-whole.js';
+import { MARKER } from '../../mover/place.js';
 import { getMongodb, MONGODB } from './get-mongodb.js';
 
 const run = promisify(execFile);
@@ -444,6 +445,19 @@ export class Setup {
 
   // --- removing
 
+  /**
+   * Without its settings, this Archivon is gone for good. So its markers go from the storage folders, and the next one can
+   * use them at once. Recordings stay. A folder that can't be reached keeps its marker; it can be taken over on the screen.
+   */
+  async #unmark(data) {
+    const [mine, list] = await Promise.all(['state/installation.json', 'locations.json'].map((f) => readJson(path.join(data, ...f.split('/'))).catch(() => null)));
+    if (!mine?.id || !Array.isArray(list)) return;
+    await Promise.race([wait(20_000), Promise.all(list.filter((l) => !l.readOnly).map(async ({ root }) => {
+      const file = path.join(String(root), MARKER);
+      try { if (JSON.parse(await readFile(file, 'utf8')).installation === mine.id) await rm(file); } catch { /* not there, not ours, or away */ }
+    }))]);
+  }
+
   /** Removes service, firewall rule and program. `alsoData`: settings, database and logs too. Recordings always stay. */
   async remove(program, { alsoData = false } = {}) {
     const i = await this.#installed(program);
@@ -459,6 +473,7 @@ export class Setup {
     await this.#forget(i.name);
     const stays = [];
     if (alsoData) {
+      await this.#unmark(i.data);
       this.#say('Removing settings, database and logs …');
       for (const n of await readdir(i.data)) {
         if (DATA.has(n) || /^before-restore-\d{8}T\d{6}$/.test(n)) await rm(path.join(i.data, n), { recursive: true, force: true });

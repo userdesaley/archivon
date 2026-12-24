@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.4
+
+- Fixed: after a new installation, Archivon refused the storage folders of the earlier one. They can now be taken over on the Storage screen, and removing Archivon with its settings frees them.
+- Fixed: a folder that was taken off the list and added again was refused.
+
 ## 1.0.3
 
 - Fixed: letting other computers in failed after the access had been switched off before.

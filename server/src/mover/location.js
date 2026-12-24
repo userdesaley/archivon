@@ -83,6 +83,16 @@ export class Location extends EventEmitter {
     return { missing: this.#tooMany.missing };
   }
 
+  /** Somebody says that no other Archivon uses this folder. Nothing in it is changed but the marker. */
+  async adopt() {
+    if (!['marker-wrong', 'marker-missing'].includes(this.#state)) throw new AskError('folder-not-ready');
+    await this.#connection.open();
+    await this.#place.mark();
+    this.#log.info(`storage folder "${this.#l.name}" was taken over`);
+    this.#tries = 0; this.#nextVerify = 0;
+    this.kick();
+  }
+
   kick() { this.#kicked = true; this.#wake?.(); }
 
   status() {

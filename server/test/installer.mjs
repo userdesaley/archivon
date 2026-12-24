@@ -303,8 +303,11 @@ describe('installer', { concurrency: 1 }, () => {
     const again = await ask('install', { others: false });
     assert.deepEqual([again.word, fetched.length], ['good', 2], again.text);
     await signIn(c.url, { username: 'dana', password });
+    const marker = path.join(recordings, '.nvr-location');
+    assert.ok(existsSync(marker), 'with its settings, the folder stays its own');
+    writeFileSync(path.join(recordings, 'a recording.ts'), 'x');
     assert.equal((await ask('remove', { alsoData: true })).word, 'good');
-    assert.ok(existsSync(recordings));
+    assert.deepEqual([existsSync(marker), existsSync(path.join(recordings, 'a recording.ts'))], [false, true]);
   });
 
   test('other computers are let in and kept out afterwards, and a mistake changes nothing', async (t) => {

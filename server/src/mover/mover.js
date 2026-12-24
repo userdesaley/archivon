@@ -6,7 +6,7 @@ import { AskError } from '../shared/worker.js';
 import { printOf, reasonOf, signIn } from './connect.js';
 import { Location } from './location.js';
 import { parseLocations } from './locations.js';
-import { installationId } from './place.js';
+import { installationId, PlaceError } from './place.js';
 import { tryFolder } from './try-folder.js';
 
 const TIMING = { listMs: 2_000, statusMs: 2_000, hangMs: 10 * 60_000 };
@@ -72,7 +72,7 @@ export class Mover extends EventEmitter {
   status() { return { problems: [...this.#problems], locations: [...this.#locations.values()].map(({ location }) => location.status()) }; }
 
   /** Whether a folder could be used. A dead server takes long to answer, so only a few at a time. */
-  async tryFolder({ root, id, readOnly, login, secret }) {
+  async tryFolder({ root, readOnly, login, secret }) {
     if (this.#trying >= 3) throw new AskError('busy');
     this.#trying += 1;
     try {
@@ -80,13 +80,19 @@ export class Mover extends EventEmitter {
         const reason = reasonOf(await this.#attempt({ share: secret.origin, user: login, password: secret.password, fresh: true }));
         if (reason && reason !== 'login-other') return { exists: false, readable: false, writable: false, total: null, free: null, marker: null, login: reason };
       }
-      return await tryFolder(root, { id, installation: this.#installation, readOnly }); } finally { this.#trying -= 1; }
+      return await tryFolder(root, { installation: this.#installation, readOnly }); } finally { this.#trying -= 1; }
   }
 
   #location(id) {
     const x = this.#locations.get(id)?.location;
     if (x?.status().state !== 'ok') throw new AskError('folder-not-ready');
     return x;
+  }
+
+  async adopt(id) {
+    const x = this.#locations.get(id)?.location;
+    if (!x) throw new AskError('folder-not-ready');
+    try { await x.adopt(); } catch (e) { if (e instanceof PlaceError) throw new AskError('folder-not-ready'); throw e; }
   }
 
   compare(id) { this.#location(id).compare(); }

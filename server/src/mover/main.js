@@ -16,6 +16,7 @@ runWorker({
   },
   onAsk(name, data) {
     if (name === 'check-folder') return mover.tryFolder(data);
+    if (name === 'adopt') return mover.adopt(data.id);
     if (name === 'compare') return mover.compare(data.id);
     if (name === 'confirm-missing') return mover.confirmMissing(data.id, data.token);
     throw new AskError('not-found');
