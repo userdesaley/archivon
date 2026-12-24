@@ -62,6 +62,10 @@ const schema = z.strictObject({
   alerts: z.strictObject({
     keepDays: z.int().min(1).max(3650).default(365),
   }).prefault({}),
+  live: z.strictObject({
+    // How much of a network card may be in use, in percent, so that one more live picture is still opened.
+    share: z.int().min(10).max(95).default(75),
+  }).prefault({}),
   access: z.strictObject({
     // A user must sign in again after this many hours without use, and after this many days in any case.
     idleHours: z.number().min(0.1).max(720).default(12),

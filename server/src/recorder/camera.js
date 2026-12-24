@@ -90,6 +90,8 @@ export class Camera extends EventEmitter {
       restarts: this.#restarts,
       writingSinceMs: working ? this.#writingSince(this.#run) : null,
       nextTryMs: this.#nextTryAt === null ? null : Math.max(0, this.#nextTryAt - now),
+      // For live view: the folder that is being written now, and whether pictures come several seconds at once.
+      run: this.#run && path.basename(this.#run.dir), pieces: this.#pieces,
     };
   }
 

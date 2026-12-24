@@ -51,6 +51,8 @@ export class Database {
   get alerts() { return this.#db().collection('alerts'); }
   /** What the takeover of the old system added, so that it can be taken back. */
   get takeovers() { return this.#db().collection('takeovers'); }
+  /** Which cameras a user arranged on the Live screen. */
+  get layouts() { return this.#db().collection('layouts'); }
   get throttle() { return this.#db().collection('throttle'); }
 
   /** Fails when the database can't be used. */

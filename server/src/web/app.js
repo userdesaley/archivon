@@ -10,6 +10,8 @@ import { Brand } from './brand.js';
 import { Documents, SaveError } from './documents.js';
 import { FileError } from './files.js';
 import { LastHour } from './last-hour.js';
+import { LiveHub } from './live-view/hub.js';
+import { PcLimits } from './live-view/limits.js';
 import { routes } from './routes.js';
 
 export const PUBLIC_DIR = path.join(ROOT, 'server', 'public');
@@ -32,7 +34,7 @@ const tokenOf = (req) => req.headers.cookie?.split(';').map((c) => c.trim()).fin
 const hostOf = (header) => /^(\[[0-9a-f:.]+\]|[^:]+)(?::\d+)?$/i.exec(header ?? '')?.[1].toLowerCase() ?? '';
 
 /** `getState` gives {parts, reports}: what the supervisor and the other parts said last. */
-export function createApp({ basePath, accounts, db, config, getState, ask, log, fileTiming }) {
+export function createApp({ basePath, accounts, db, config, getState, ask, log, fileTiming, limits, liveTiming }) {
   const app = express();
   const names = new Set(config?.web.network?.names ?? []);
   app.disable('x-powered-by');
@@ -48,8 +50,9 @@ export function createApp({ basePath, accounts, db, config, getState, ask, log, 
   const lastHour = db ? new LastHour({ db, documents }) : null;
   // It only looks at the state when somebody starts it. Without that the list stays as it is.
   const alerts = new Alerts({ config, db, log, getState, getHour: lastHour && (() => lastHour.get()) });
+  const live = accounts && new LiveHub({ config, log, report: () => getState().reports.cameras, session: (token) => accounts.session(token), audit: (entry) => accounts.audit(entry), limits: limits ?? new PcLimits({ config, log }), timing: liveTiming });
   const context = {
-    brand, secrets: new Secrets(config.dataDir), folderSecrets: new Secrets(config.dataDir, 'folder-secrets'), documents, lastHour, alerts, accounts, db, config, getState, ask, log, fileTiming,
+    live, brand, secrets: new Secrets(config.dataDir), folderSecrets: new Secrets(config.dataDir, 'folder-secrets'), documents, lastHour, alerts, accounts, db, config, getState, ask, log, fileTiming,
     ip: (req) => (req.socket.remoteAddress ?? '').replace(/^::ffff:/, ''),
     token: tokenOf,
     setCookie(res, token) {
@@ -106,5 +109,6 @@ export function createApp({ basePath, accounts, db, config, getState, ask, log, 
     res.status(status).json(body);
   });
   app.alerts = alerts;
+  app.live = live;
   return app;
 }

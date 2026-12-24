@@ -12,6 +12,7 @@ let db = null;
 let accounts = null;
 let alerts = null;
 let door = null;
+let live = null;
 
 runWorker({
   name: 'web',
@@ -38,11 +39,12 @@ runWorker({
       door = new HttpsDoor({ network: config.web.network, dataDir: config.dataDir, app, log });
       await door.start();
     }
-    ({ alerts } = app);
+    ({ alerts, live } = app);
     await alerts.start();
     log.info({ host, port }, 'listening');
   },
   async stop() {
+    live?.stop();
     await door?.stop();
     if (!server) return;
     const closed = new Promise((resolve) => { server.close(resolve); });

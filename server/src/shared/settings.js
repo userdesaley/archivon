@@ -12,6 +12,7 @@ export const SETTINGS = {
   maxDays: { at: ['access', 'maxDays'], schema: z.number().min(1).max(90) },
   auditPlayback: { at: ['access', 'auditPlayback'], schema: z.boolean() },
   auditDays: { at: ['access', 'auditDays'], schema: z.int().min(1).max(3650) },
+  liveShare: { at: ['live', 'share'], schema: z.int().min(10).max(95) },
   minFreeGb: { at: ['recorder', 'minFreeGb'], schema: z.number().min(1).max(100_000) },
   checkHours: { at: ['storage', 'checkHours'], schema: z.number().min(0.25).max(168) },
   missingEntryDays: { at: ['storage', 'missingEntryDays'], schema: z.int().min(0).max(3650) },

@@ -1,6 +1,7 @@
 import express from 'express';
 import { pipeline } from 'node:stream/promises';
 import { adminRoutes } from './admin-routes.js';
+import { liveRoutes } from './live-view/routes.js';
 import { liveStatus } from './live.js';
 import { Files, readRangeHeader } from './files.js';
 import { Repacker } from './repack.js';
@@ -62,6 +63,7 @@ export function routes(c) {
       res.json({});
     } },
 
+    ...liveRoutes(c, body),
     { method: 'get', path: '/api/cameras', access: 'playback.view', async handle(req, res) { res.json({ cameras: await recordings.cameras(req.user) }); } },
     { method: 'get', path: '/api/recordings', access: 'playback.view', async handle(req, res) {
       const a = await asked(req, res);

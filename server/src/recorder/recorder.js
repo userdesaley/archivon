@@ -11,7 +11,7 @@ import { Camera } from './camera.js';
 import { findFfmpeg } from './ffmpeg.js';
 import { Gate } from './gate.js';
 import { LineLog } from './line-log.js';
-import { limitOf } from './input.js';
+import { inPieces, limitOf } from './input.js';
 import { parseSources } from './sources.js';
 import { tryCamera } from './try.js';
 
@@ -84,7 +84,7 @@ export class Recorder extends EventEmitter {
         const who = { id: s.id, groups: s.groups };
         if (entry) return { ...who, ...entry.camera.status(now) };
         const state = !s.enabled ? 'off' : this.#paused ? 'paused' : 'unknown';
-        return { ...who, slug: s.slug, name: s.name, pid: null, writingSinceMs: null, state, cause: state === 'paused' ? 'disk-full' : null, fps: null, mbps: null, lastDataMs: null, restarts: 0, nextTryMs: null };
+        return { ...who, slug: s.slug, name: s.name, pid: null, writingSinceMs: null, state, cause: state === 'paused' ? 'disk-full' : null, fps: null, mbps: null, lastDataMs: null, restarts: 0, nextTryMs: null, run: null, pieces: inPieces(s) };
       }),
     };
   }

@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { ObjectId } from 'mongodb';
 import { isDuplicate } from './database.js';
 import { Passwords } from './passwords.js';
-import { ADMINISTRATOR, FIRST_ROLES, PERMISSIONS } from './permissions.js';
+import { ADMINISTRATOR, FIRST_ROLES, LATER, PERMISSIONS } from './permissions.js';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -60,7 +60,11 @@ export class Accounts {
       await this.#db.audit.createIndex({ at: -1 });
       await this.#db.throttle.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
       for (const { _id, ...role } of FIRST_ROLES) {
-        await this.#db.roles.updateOne({ _id }, _id === ADMINISTRATOR ? { $set: role } : { $setOnInsert: role }, { upsert: true });
+        await this.#db.roles.updateOne({ _id }, _id === ADMINISTRATOR ? { $set: role } : { $setOnInsert: { ...role, knows: Object.keys(LATER) } }, { upsert: true });
+      }
+      for (const [fresh, before] of Object.entries(LATER)) {
+        await this.#db.roles.updateMany({ knows: { $ne: fresh }, permissions: before }, { $addToSet: { permissions: fresh, knows: fresh } });
+        await this.#db.roles.updateMany({ knows: { $ne: fresh } }, { $addToSet: { knows: fresh } });
       }
     })().catch((e) => { this.#prepared = null; throw e; });
     return this.#prepared;
@@ -169,7 +173,7 @@ export class Accounts {
     if (now - s.usedAt.getTime() > MINUTE) {
       await this.#db.sessions.updateOne({ _id: id }, { $set: { usedAt: new Date(now), expiresAt: new Date(Math.min(now + idleMs, s.createdAt.getTime() + maxMs)) } });
     }
-    return { id: user._id, username: user.username, name: user.name, role: role._id, permissions: role.permissions, groups: role.groups, ...(user.mustChange ? { mustChange: true } : {}) };
+    return { id: user._id, username: user.username, name: user.name, role: role._id, permissions: role.permissions, groups: role.groups, until: s.createdAt.getTime() + maxMs, ...(user.mustChange ? { mustChange: true } : {}) };
   }
 
   async signOut(token, ip) {
@@ -353,7 +357,7 @@ export class Accounts {
     await this.#prepare();
     this.#onlyAdministrators(by);
     this.#checkRole({ name, permissions, groups });
-    await this.#db.roles.insertOne({ _id: id, name: name.trim(), permissions: PERMISSIONS.filter((p) => permissions.includes(p)), groups });
+    await this.#db.roles.insertOne({ _id: id, name: name.trim(), permissions: PERMISSIONS.filter((p) => permissions.includes(p)), groups, knows: Object.keys(LATER) });
     await this.audit({ ...by, action: 'role-added', detail: { role: name, permissions, groups } });
   }
 
