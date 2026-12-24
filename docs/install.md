@@ -12,7 +12,7 @@ Nothing else has to be installed. FFmpeg is included. MongoDB, the database, is 
 
 **You need** 64-bit Windows, administrator rights, 5 GB for Archivon, and a disk for the recordings. Windows 11 and Windows Server 2022 are what MongoDB names for this version. On other computers the installer tries the database first, and says so when it doesn't run.
 
-**Without internet:** download [the ZIP file of MongoDB](https://fastdl.mongodb.org/windows/mongodb-windows-x86_64-8.2.5.zip) on another computer (817 MB), and put it into the same folder as the Setup file. Keep its name.
+**Without internet:** carry over two files, the Setup file and the ZIP file of MongoDB. See [Install Archivon without internet](offline.md).
 
 **Update:** open the newer Setup file. It makes a backup, changes over, and returns to the old version by itself when something is wrong.
 
