@@ -260,6 +260,11 @@ export function deviceRoutes(c, { change, read, versions }) {
       await ask('mover', 'adopt', { id }, 60_000);
       await accounts.audit({ ...who, action: 'folder-taken-over', detail: { folder: name } });
     }),
+    change('/api/locations/find', 'storage.manage', async ({ id }, who) => {
+      const { name } = await folderNow(id);
+      await ask('mover', 'find', { id });
+      await accounts.audit({ ...who, action: 'recordings-search', detail: { folder: name } });
+    }),
     change('/api/locations/compare', 'storage.manage', async ({ id }) => { await folderNow(id); return ask('mover', 'compare', { id }); }),
     change('/api/locations/confirm-missing', 'storage.manage', async ({ id, token }, who) => {
       const { name } = await folderNow(id);

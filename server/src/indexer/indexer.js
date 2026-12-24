@@ -162,6 +162,13 @@ export class Indexer extends EventEmitter {
     if (list.length) {
       await this.#db.sources.bulkWrite(list.map((s) => ({ updateOne: { filter: { _id: s.id }, update: { $set: { slug: s.slug, name: s.name, groups: s.groups } }, upsert: true } })));
     }
+    // Recordings were found for a camera folder that was in no list then. Now it is, so they belong to this camera.
+    for (const found of await this.#db.sources.find({ found: true, slug: { $in: list.map((s) => s.slug) } }).toArray()) {
+      const { id } = list.find((s) => s.slug === found.slug);
+      if (id === found._id) continue;
+      await this.#db.recordings.updateMany({ sourceId: found._id }, { $set: { sourceId: id } });
+      await this.#db.sources.deleteOne({ _id: found._id });
+    }
     this.#cameras = { text, bySlug: new Map(list.map((s) => [s.slug, s])) };
   }
 

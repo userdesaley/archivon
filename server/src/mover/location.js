@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { BadFile, probe } from '../indexer/probe.js';
 import { isDatabaseError, isDuplicate } from '../shared/database.js';
 import { israelTime } from '../shared/israel-time.js';
 import { readName, timesOf } from '../shared/old-recording.js';
+import { CAMERA_FOLDER, DAY_FOLDER, readOwnName } from '../shared/own-recording.js';
 import { pool } from '../shared/pool.js';
 import { findProgram } from '../shared/programs.js';
 import { AskError } from '../shared/worker.js';
@@ -26,6 +28,7 @@ export const LOCATION_TIMING = {
 };
 const COPIES = 3;
 const OLD_AT_ONCE = 20;
+const STATS_AT_ONCE = 8;
 const SURELY_BAD = /moov atom not found|the file is empty|no video in the file|length can not be measured/;
 const MAX_MISSING = 0.2;                                          // more than this in one pass is probably not a cleanup
 
@@ -43,6 +46,7 @@ export class Location extends EventEmitter {
   #l; #db; #log; #config; #timing; #place; #others;
   #state = 'unknown'; #tries = 0; #nextVerify = 0; #space = null; #usage = null; #total = null;
   #nextUsage = 0; #nextTotal = 0; #nextCheck; #tooMany = null; #unknown = 0; #last = null; #confirmed = null; #comparing = false;
+  #finding = null; #found = null; #nextCount = 0;
   #toCheck = null; #badTries = new Map();
   #later = new Map();           // entry -> {tries, at}, files that could not be moved
   #connection;
@@ -90,6 +94,14 @@ export class Location extends EventEmitter {
     await this.#place.mark();
     this.#log.info(`storage folder "${this.#l.name}" was taken over`);
     this.#tries = 0; this.#nextVerify = 0;
+    this.find();
+  }
+
+  /** Looks for recordings that are in the folder but in no list, as after a new installation, and enters them. */
+  find() {
+    if (this.#l.readOnly) throw new AskError('folder-not-ready');
+    this.#finding ??= { todo: null, added: 0, cameras: new Map() };
+    this.#finding.asked = true;
     this.kick();
   }
 
@@ -112,6 +124,7 @@ export class Location extends EventEmitter {
       id: this.#l.id, name: this.#l.name, default: this.#l.default, state: this.#state,
       total: s?.total ?? null, free: s?.free ?? null, perDay: u?.perDay ?? null, daysLeft, cleanup,
       missing: u?.missing ?? 0, unknown: this.#unknown, warnings,
+      finding: this.#finding && { added: this.#finding.added }, found: this.#found,
       readOnly: this.#l.readOnly === true, toCheck: this.#toCheck,
       comparing: this.#comparing, lastCheck: this.#last,
       tooMany: this.#tooMany && { token: this.#tooMany.token, missing: this.#tooMany.missing, checked: this.#tooMany.checked },
@@ -161,7 +174,9 @@ export class Location extends EventEmitter {
     const now = Date.now();
     if (now < this.#nextVerify && this.#state !== 'ok') return false;
     if (now >= this.#nextVerify) await this.#verify();
-    const moved = this.#l.readOnly ? await this.#checkOld() : await this.#moveSome();
+    let moved = this.#l.readOnly ? await this.#checkOld() : await this.#moveSome();
+    // What is being recorded now goes first. Finding and measuring old files uses the time in between.
+    if (!this.#l.readOnly && !moved) moved = await this.#findSome() || await this.#checkOld();
     if (now >= this.#nextUsage) await this.#measure(now);
     if (now >= this.#nextCheck) {
       this.#comparing = true;
@@ -178,6 +193,8 @@ export class Location extends EventEmitter {
     if (this.#state !== 'ok') await this.#busy(this.#connection.open());
     await this.#busy(this.#place.verify(!known));
     if (!known || known.name !== this.#l.name) await this.#db.locations.updateOne({ _id: this.#l.id }, { $set: { name: this.#l.name }, $setOnInsert: { since: new Date() } }, { upsert: true });
+    // The first time in this folder: perhaps an earlier installation has left recordings here.
+    if (!known && !this.#l.readOnly) this.#finding ??= { todo: null, added: 0, cameras: new Map() };
     this.#space = await this.#busy(this.#place.space());
     if (this.#state !== 'ok') {
       this.#log.info(`storage folder "${this.#l.name}" can be used`);
@@ -253,7 +270,9 @@ export class Location extends EventEmitter {
     const { recordings } = this.#db;
     const open = { locationId: this.#l.id, unchecked: true };
     const list = await recordings.find(open).sort({ _id: 1 }).limit(OLD_AT_ONCE).toArray();
-    this.#toCheck = list.length < OLD_AT_ONCE ? list.length : await recordings.countDocuments(open);
+    // Counting a million entries takes a while, so it is not done for every twenty files.
+    if (list.length < OLD_AT_ONCE) this.#toCheck = list.length;
+    else if (Date.now() >= this.#nextCount) { this.#toCheck = await recordings.countDocuments(open); this.#nextCount = Date.now() + 15_000; }
     if (!list.length) return 0;
     let ffprobe;
     try { ffprobe = findProgram(this.#config.recorder.ffmpegDir, 'ffprobe.exe'); } catch { return 0; }   // the indexer reports it
@@ -269,7 +288,7 @@ export class Location extends EventEmitter {
         if (size === null) { await finish({ 'legacy.timeBy': null }); return; }
         if (size === 0) throw new BadFile('the file is empty');
         const measured = await probe(ffprobe, this.#place.path(r.relPath), { behind: true });
-        const { startMs, endMs, by } = timesOf(readName(path.posix.basename(r.relPath)).starts, r.legacy.writtenMs, measured.durationMs);
+        const { startMs, endMs, by } = timesOf((readName(path.posix.basename(r.relPath)) ?? readOwnName(path.posix.basename(r.relPath))).starts, r.legacy.writtenMs, measured.durationMs);
         await finish({ ...measured, size, startUtc: new Date(startMs), endUtc: new Date(endMs), localDate: israelTime(startMs).date, 'legacy.timeBy': by });
       } catch (e) {
         if (isDatabaseError(e)) { broken = e; return; }
@@ -320,6 +339,76 @@ export class Location extends EventEmitter {
   }
 
   /** Compares the folder with the database. Nothing is changed unless the whole pass looks like an ordinary cleanup. */
+  /**
+   * One day of one camera at a time, the newest first. The files are entered with the time in their names, so they can be
+   * watched at once, and are measured later. Nothing in the folder is changed. Returns false when there is nothing to do.
+   */
+  async #findSome() {
+    const f = this.#finding;
+    if (!f) return false;
+    const names = (rel) => this.#busy(this.#place.names(rel));
+    if (!f.todo) {
+      const todo = [];
+      for (const camera of (await names('')).filter((n) => CAMERA_FOLDER.test(n))) {
+        let days = [];
+        try { days = await names(camera); } catch (e) { if (e.code !== 'ENOTDIR') throw e; }
+        todo.push(...days.filter((d) => DAY_FOLDER.test(d)).map((day) => ({ camera, day })));
+      }
+      f.todo = todo.sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
+      return true;
+    }
+    if (!f.todo.length) {
+      this.#finding = null;
+      this.#found = f.asked || f.added ? { at: Date.now(), added: f.added } : null;
+      this.#nextUsage = 0; this.#nextTotal = 0;
+      this.#log.info({ added: f.added }, `"${this.#l.name}" was searched for recordings`);
+      return false;
+    }
+    const { camera, day } = f.todo[0];
+    const folder = `${camera}/${day}`;
+    const { recordings } = this.#db;
+    const known = new Set(await recordings.distinct('relPath', { locationId: this.#l.id, folder }));
+    const fresh = (await names(folder)).map((n) => ({ relPath: `${folder}/${n}`, name: readOwnName(n) })).filter((x) => x.name?.camera === camera && !known.has(x.relPath));
+    if (fresh.length) {
+      if (!f.cameras.has(camera)) f.cameras.set(camera, await this.#cameraOf(camera));
+      const sourceId = f.cameras.get(camera);
+      const list = [];
+      await pool(fresh, STATS_AT_ONCE, async ({ relPath, name }) => {
+        const facts = await this.#place.facts(relPath);
+        if (!facts) return;                                      // the cleanup tool may work at the same time
+        const { startMs, endMs, by } = timesOf(name.starts, facts.writtenMs);
+        list.push({
+          origin: `found/${this.#l.id}/${relPath}`, sourceId, slug: camera, state: 'stored', container: 'mpegts', unchecked: true,
+          locationId: this.#l.id, folder, relPath, size: facts.size, startUtc: new Date(startMs), endUtc: new Date(endMs), durationMs: endMs - startMs,
+          localDate: israelTime(startMs).date, hasAudio: false, enteredAt: new Date(), legacy: { writtenMs: facts.writtenMs, timeBy: by },
+        });
+      });
+      this.busySince = null;
+      if (list.length) {
+        try { f.added += (await recordings.insertMany(list, { ordered: false })).insertedCount; } catch (e) {
+          if (!isDuplicate(e) || [e.writeErrors].flat().some((w) => w && w.code !== 11000)) throw e;
+          f.added += e.insertedCount ?? 0;
+        }
+      }
+    }
+    f.todo.shift();                                              // only now, so that a failure repeats this day
+    return true;
+  }
+
+  /** The camera whose folder this is. One that is in no list gets a name in the database only, for playing. */
+  async #cameraOf(slug) {
+    const { sources } = this.#db;
+    try {
+      const now = JSON.parse(await readFile(path.join(this.#config.dataDir, 'state', 'sources.last-good.json'), 'utf8')).find((s) => s.slug === slug);
+      if (now) return now.id;
+    } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    const known = await sources.find({ slug }).toArray();
+    if (known.length) return (known.find((s) => !s.found) ?? known[0])._id;
+    const id = randomUUID();
+    await sources.insertOne({ _id: id, slug, name: slug, groups: [], found: true });
+    return id;
+  }
+
   async #findMissing() {
     const { recordings } = this.#db;
     const here = { locationId: this.#l.id };

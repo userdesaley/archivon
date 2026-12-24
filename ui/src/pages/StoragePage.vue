@@ -63,6 +63,7 @@ async function askRemove() {
   try { asked.value = { ...form.value, ...await get(`api/locations/contents?id=${form.value.id}`) }; removing.value.open(); } catch (e) { if (!ended(e)) say(`error.${e.code}`, true); }
 }
 async function remove() { await post('api/locations/remove', { id: asked.value.id, version: version.value }); editing.value.close(); say('storage.removed'); await refresh(); }
+async function find(f) { try { await post('api/locations/find', { id: f.id }); say('storage.findStarted'); await load(); } catch (e) { if (!ended(e)) say(`error.${e.code}`, true); } }
 async function compare(f) { try { await post('api/locations/compare', { id: f.id }); say('storage.comparing'); await load(); } catch (e) { if (!ended(e)) say(`error.${e.code}`, true); } }
 const adopting = ref(null);
 function askAdopt(f) { asked.value = { id: f.id, name: f.name, root: f.root }; adopting.value.open(); }
@@ -94,13 +95,16 @@ onMounted(load);
           <div><dt>{{ t('folder.missing') }}</dt><dd><bdi dir="ltr" class="mono">{{ number(f.status.missing) }}</bdi></dd></div>
           <div><dt>{{ t('storage.lastCheck') }}</dt><dd>{{ f.status.comparing ? t('storage.running') : f.status.lastCheck ? when(f.status.lastCheck.at) : t('storage.notYet') }}</dd></div>
         </dl>
-        <p v-if="f.readOnly && f.status.toCheck !== null" class="soft">{{ f.status.toCheck ? t('storage.toCheck', { files: number(f.status.toCheck) }) : t('storage.allChecked') }}</p>
+        <p v-if="f.status.finding" class="notice" role="status">{{ t('storage.finding', { added: number(f.status.finding.added) }) }}</p>
+        <p v-else-if="f.status.found" class="soft">{{ t('storage.found', { added: number(f.status.found.added) }) }}</p>
+        <p v-if="f.readOnly ? f.status.toCheck !== null : f.status.toCheck" class="soft">{{ f.status.toCheck ? t('storage.toCheck', { files: number(f.status.toCheck) }) : t('storage.allChecked') }}</p>
         <p v-if="f.status.cleanup" class="soft"><PhraseText name="folder.cleanup" :values="{ days: number(f.status.cleanup.days), needed: bytes(f.status.cleanup.needed), available: bytes(f.status.cleanup.available) }" /></p>
         <p v-if="f.status.lastCheck" class="soft">{{ t('storage.result', { checked: number(f.status.lastCheck.checked), missing: number(f.status.lastCheck.missing), returned: number(f.status.lastCheck.returned), unknown: number(f.status.lastCheck.unknown) }) }}</p>
       </template>
       <div v-if="manage" class="row">
         <button type="button" :disabled="data.broken" @click="open(f)">{{ t('action.change') }}</button>
         <button type="button" :disabled="stateOf(f) !== 'ok' || f.status.comparing" @click="compare(f)">{{ t('storage.compare') }}</button>
+        <button v-if="!f.readOnly" type="button" :disabled="stateOf(f) !== 'ok' || !!f.status.finding" @click="find(f)">{{ t('storage.find') }}</button>
         <button v-if="f.status?.tooMany" type="button" :disabled="stateOf(f) !== 'ok'" @click="askConfirm(f)">{{ t('storage.confirm') }}</button>
       </div>
     </article>

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.5
+
+- Recordings of an earlier installation are found in the storage folder and listed again, by themselves when the folder is added or taken over, or with "Find existing recordings" on the Storage screen.
+
 ## 1.0.4
 
 - Fixed: after a new installation, Archivon refused the storage folders of the earlier one. They can now be taken over on the Storage screen, and removing Archivon with its settings frees them.

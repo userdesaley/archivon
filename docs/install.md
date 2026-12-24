@@ -97,7 +97,12 @@ The way with `install.ps1 account` still works, for organisations that want the 
 
 **After a completely new installation,** add the storage folder again on the Storage screen. If it says that the folder has the mark of another installation, press **Use this folder**. Archivon keeps a small file, `.nvr-location`, in each storage folder, so that two of them never record into the same one. Confirm only when no other Archivon uses the folder. No recording is deleted or changed.
 
-A new installation doesn't list the recordings of an earlier one, because that list was in the earlier database. The files stay in the folder and can be played with a video player. To have them in the list, restore a backup, see [Operate Archivon](operate.md).
+**The recordings come back by themselves.** Archivon looks through the folder when you add it or take it over, and lists what it finds. This also works at any time with **Find existing recordings** on the Storage screen.
+
+- The recordings can be watched at once. Archivon then measures each file in the background, which can take hours with many thousands. New recordings always go first.
+- They belong to the camera with the same **folder name**, such as `gate-north`. So give a camera the same folder name as before when you add it again. Until then, its recordings are on the Playback screen under the folder name. When you add the camera later, they join it.
+- Only administrators and users who may see all cameras see recordings that belong to no camera.
+- Users, settings and cameras do not come back this way. For those, restore a backup, see [Operate Archivon](operate.md).
 
 ## Virus scanners
 

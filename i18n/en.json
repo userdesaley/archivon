@@ -690,7 +690,12 @@
   "storage.adopt": "Use this folder",
   "storage.adoptWhy": "The folder has the mark of another installation, or the mark is missing. This happens after installing again.",
   "storage.adoptAsk": "Confirm this only when no other system records into this folder now, and it is the right disk.",
-  "storage.adoptNote": "No recording is deleted or changed. If another system still uses the folder, it stops writing there.",
+  "storage.adoptNote": "No recording is deleted or changed, and the recordings in the folder are added to the list. If another system still uses the folder, it stops writing there.",
   "storage.adopted": "The folder now belongs to this system.",
-  "audit.folder-taken-over": "Storage folder taken over"
+  "audit.folder-taken-over": "Storage folder taken over",
+  "storage.find": "Find existing recordings",
+  "storage.findStarted": "The search has started. It runs in the background.",
+  "storage.finding": "Looking for recordings in the folder. {added} were added so far.",
+  "storage.found": "The search has ended. {added} recordings were added.",
+  "audit.recordings-search": "Search for existing recordings"
 }

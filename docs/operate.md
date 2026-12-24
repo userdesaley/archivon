@@ -48,7 +48,7 @@ $env:ARCHIVON_CONFIG = 'C:\ProgramData\Archivon\app.json'
 
 ## Restore
 
-Everything that was changed since the backup is replaced, also users and passwords. Recordings are not touched. Files that were recorded later stay in the storage folder but are missing in the list.
+Everything that was changed since the backup is replaced, also users and passwords. Recordings are not touched. Files that were recorded after the backup stay in the storage folder but are missing in the list. Press "Find existing recordings" on the Storage screen to list them again.
 
 ```
 Stop-Service archivon
@@ -69,7 +69,7 @@ The backup is checked completely before anything changes. The settings from befo
 | The browser warns about the certificate | The file of Archivon's own authority is missing on that computer, or somebody typed another name than the one the certificate is for |
 | "This address is not known", although the server answers | The name is missing in `web.network.names` in `app.json`. Add it and restart the service |
 | A camera is offline | The Cameras screen names the reason. "Wrong password" is tried only every five minutes |
-| "The folder has the mark of another installation" | This happens after installing Archivon again. Archivon keeps a small file `.nvr-location` in each storage folder, so that two of them never use the same one. If no other Archivon uses the folder, press "Use this folder" on the Storage screen. Don't delete the file by hand. Recordings of the earlier installation stay in the folder, but the new one doesn't list them; restore a backup for that |
+| "The folder has the mark of another installation" | This happens after installing Archivon again. Archivon keeps a small file `.nvr-location` in each storage folder, so that two of them never use the same one. If no other Archivon uses the folder, press "Use this folder" on the Storage screen. Don't delete the file by hand. Its recordings are then listed again |
 | Recordings wait in the working folder | The storage folder can't be reached, or the service may not write there. See "Storage folders" in [install.md](install.md) |
 | Nobody can sign in | Set a new password: run `users.js password <name>` like `backup.js` above |
 | The database doesn't start | Read `mongod.log`. Recording continues without it, and the files are entered later. If the database is damaged, restore the last backup |

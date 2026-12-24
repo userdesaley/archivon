@@ -45,7 +45,7 @@ describe('indexing and storage', { concurrency: 5 }, () => {
     if (checkMs) config.storage.checkHours = checkMs / 3_600_000;
     const client = new MongoClient(config.database.uri, { serverSelectionTimeoutMS: 30_000 });
     cleanup(t, () => client.close());
-    const c = { dir, config, work: config.recorder.workDir, root: path.join(dir, 'recordings'), db: client.db().collection('recordings'), lines: [], camera: camera(5000, { slug: 'gate' }) };
+    const c = { mongo: client, dir, config, work: config.recorder.workDir, root: path.join(dir, 'recordings'), db: client.db().collection('recordings'), lines: [], camera: camera(5000, { slug: 'gate' }) };
     c.list = locations ?? [{ id: FOLDER, name: 'Main', root: root(dir), default: true }];
     c.save = (list) => writeFileSync(path.join(dir, 'locations.json'), JSON.stringify(list));
     c.save(c.list);
@@ -299,7 +299,7 @@ describe('indexing and storage', { concurrency: 5 }, () => {
     writeFileSync(taken, 'somebody else wrote this');
     await c.go();
     c.indexer.finished(told);
-    await c.stored(1);
+    await waitFor('the move', async () => { const r = await c.entry(told.origin); return r?.state === 'stored' && !r.work; });
     assert.equal(readFileSync(taken, 'utf8'), 'somebody else wrote this');
     assert.equal((await c.entry(told.origin)).relPath, 'gate/2026-12-18/gate_20261218T120000+0200-2.ts');
   });
@@ -426,6 +426,60 @@ describe('indexing and storage', { concurrency: 5 }, () => {
     c.save([{ ...c.list[0], id: OTHER }]);
     await waitFor('the folder under its new number', () => c.place(OTHER)?.state === 'ok');
     assert.equal(JSON.parse(readFileSync(marker, 'utf8')).location, OTHER);
+  });
+
+  test('after a new installation the recordings of the earlier one are found, with their time and camera', async (t) => {
+    const cams = [camera(5000, { slug: 'gate', name: 'Gate' }), camera(5001, { slug: 'yard', name: 'Yard' })];
+    const a = await create(t);
+    a.cameras(cams);
+    for (const [i, slug] of [[0, 'gate'], [1, 'gate'], [2, 'yard']]) a.put(i, { slug });
+    await a.go();
+    await a.stored(3);
+    await a.indexer.stop(); await a.mover.stop();
+    const was = new Map((await a.db.find().toArray()).map((r) => [r.relPath, r]));
+    // Something else in the folder, a damaged file, and one that lost its time while somebody copied it.
+    const day = path.join(a.root, ...[...was.values()][0].folder.split('/'));
+    const [bad, moved] = ['gate_20261218T110000+0200.ts', 'gate_20261218T111500+0200.ts'];
+    writeFileSync(path.join(day, bad), 'not a video');
+    copyFileSync(sample, path.join(day, moved)); utimesSync(path.join(day, moved), new Date(), new Date());
+    writeFileSync(path.join(day, 'holiday.ts'), 'x'); mkdirSync(path.join(a.root, 'My pictures')); writeFileSync(path.join(a.root, 'note'), 'x');
+    const before = recordings(a.root).map((f) => `${f} ${hash(f)}`);
+
+    const b = await create(t, { root: () => a.root });
+    const gate = { ...cams[0], id: '00000000-0000-4000-8000-0000000000b1' };
+    b.cameras([gate]);
+    await b.go();
+    await waitFor('the state', () => b.place()?.state === 'marker-wrong');
+    await b.mover.adopt(FOLDER);
+    await waitFor('the search', () => b.place().found);
+    assert.equal(b.place().found.added, 5);
+    await waitFor('the measuring', async () => await b.db.countDocuments({ unchecked: true }) === 0);
+    const now = new Map((await b.db.find().toArray()).map((r) => [r.relPath, r]));
+    for (const [rel, r] of was) {
+      const x = now.get(rel);
+      assert.deepEqual([x.state, x.slug, x.size, x.durationMs, x.video, x.localDate], ['stored', r.slug, r.size, r.durationMs, r.video, r.localDate], rel);
+      assert.ok(Math.abs(x.startUtc - r.startUtc) < 50 && Math.abs(x.endUtc - r.endUtc) < 50, `${x.startUtc - r.startUtc} ms`);
+    }
+    const at = (name) => [...now].find(([rel]) => rel.endsWith(name))[1];
+    assert.equal(at(bad).state, 'quarantined');
+    assert.equal(at(moved).startUtc.toISOString(), '2026-12-18T09:15:00.000Z', 'the name counts');
+    assert.equal(at('gate_20261218T110000+0200.ts').sourceId, gate.id);
+    assert.deepEqual(recordings(a.root).map((f) => `${f} ${hash(f)}`), before, 'no file was changed');
+
+    // "yard" is in no list. When somebody adds it, its recordings belong to it.
+    const sources = b.mongo.db().collection('sources');
+    const yard = [...now.values()].find((r) => r.slug === 'yard');
+    assert.deepEqual((({ slug, found, groups }) => ({ slug, found, groups }))(await sources.findOne({ _id: yard.sourceId })), { slug: 'yard', found: true, groups: [] });
+    b.cameras([gate, { ...cams[1], id: '00000000-0000-4000-8000-0000000000b2' }]);
+    await waitFor('the camera', async () => (await b.db.findOne({ _id: yard._id })).sourceId === '00000000-0000-4000-8000-0000000000b2');
+    assert.equal(await sources.countDocuments({ slug: 'yard' }), 1);
+
+    // Once more: nothing is entered twice, and new recordings go on.
+    b.mover.find(FOLDER);
+    await waitFor('the second search', () => !b.place().finding && b.place().found.added === 0);
+    assert.equal(await b.db.countDocuments(), 5);
+    b.put(30);
+    await b.stored(5 - 1 + 1);
   });
 
   test('a dead server does not hold up the other folder', async (t) => {

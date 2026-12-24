@@ -95,6 +95,17 @@ export class Place {
     }
   }
 
+  /** {size, writtenMs}, or null when the file is not there. */
+  async facts(rel) {
+    try {
+      const s = await stat(this.path(rel));
+      return s.isFile() ? { size: s.size, writtenMs: Math.round(s.mtimeMs) } : null;
+    } catch (e) {
+      if (e.code === 'ENOENT') return null;
+      throw e;
+    }
+  }
+
   /** The names in a folder. An absent folder is an empty one. */
   async names(rel) {
     try {

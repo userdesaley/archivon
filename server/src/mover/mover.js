@@ -95,6 +95,7 @@ export class Mover extends EventEmitter {
     try { await x.adopt(); } catch (e) { if (e instanceof PlaceError) throw new AskError('folder-not-ready'); throw e; }
   }
 
+  find(id) { this.#location(id).find(); }
   compare(id) { this.#location(id).compare(); }
   confirmMissing(id, token) { return this.#location(id).confirmMissing(token); }
 
