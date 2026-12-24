@@ -438,7 +438,7 @@ describe('indexing and storage', { concurrency: 5 }, () => {
     await a.indexer.stop(); await a.mover.stop();
     const was = new Map((await a.db.find().toArray()).map((r) => [r.relPath, r]));
     // Something else in the folder, a damaged file, and one that lost its time while somebody copied it.
-    const day = path.join(a.root, ...[...was.values()][0].folder.split('/'));
+    const day = path.join(a.root, ...[...was.values()].find((r) => r.slug === 'gate').folder.split('/'));
     const [bad, moved] = ['gate_20261218T110000+0200.ts', 'gate_20261218T111500+0200.ts'];
     writeFileSync(path.join(day, bad), 'not a video');
     copyFileSync(sample, path.join(day, moved)); utimesSync(path.join(day, moved), new Date(), new Date());
@@ -452,7 +452,7 @@ describe('indexing and storage', { concurrency: 5 }, () => {
     await waitFor('the state', () => b.place()?.state === 'marker-wrong');
     await b.mover.adopt(FOLDER);
     await waitFor('the search', () => b.place().found);
-    assert.equal(b.place().found.added, 5);
+    assert.equal(b.place().found.added, 5, b.lines.join('\n'));
     await waitFor('the measuring', async () => await b.db.countDocuments({ unchecked: true }) === 0);
     const now = new Map((await b.db.find().toArray()).map((r) => [r.relPath, r]));
     for (const [rel, r] of was) {
@@ -472,7 +472,7 @@ describe('indexing and storage', { concurrency: 5 }, () => {
     assert.deepEqual((({ slug, found, groups }) => ({ slug, found, groups }))(await sources.findOne({ _id: yard.sourceId })), { slug: 'yard', found: true, groups: [] });
     b.cameras([gate, { ...cams[1], id: '00000000-0000-4000-8000-0000000000b2' }]);
     await waitFor('the camera', async () => (await b.db.findOne({ _id: yard._id })).sourceId === '00000000-0000-4000-8000-0000000000b2');
-    assert.equal(await sources.countDocuments({ slug: 'yard' }), 1);
+    await waitFor('the name in the database only to go', async () => await sources.countDocuments({ slug: 'yard' }) === 1);
 
     // Once more: nothing is entered twice, and new recordings go on.
     b.mover.find(FOLDER);

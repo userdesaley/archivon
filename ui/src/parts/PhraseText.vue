@@ -10,4 +10,4 @@ const pieces = computed(() => t(props.name).split(/(\{\w+\})/).map((p) => {
 }));
 </script>
 
-<template><span><template v-for="(p, i) in pieces" :key="i"><bdi v-if="p.value !== undefined">{{ p.value }}</bdi><template v-else>{{ p.text }}</template></template></span></template>
+<template><span><template v-for="(p, i) in pieces" :key="i"><bdi v-if="p.value !== undefined" :class="{ whole: /^[\d.,:/\s%A-Z-]+$/.test(p.value) }">{{ p.value }}</bdi><template v-else>{{ p.text }}</template></template></span></template>

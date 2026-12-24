@@ -16,6 +16,8 @@ runWorker({
   },
   onAsk(name, data) {
     if (name === 'check-folder') return mover.tryFolder(data);
+    if (name === 'marked') return mover.marked();
+    if (name === 'confirm-deletion') return mover.confirmDeletion(data.id);
     if (name === 'find') return mover.find(data.id);
     if (name === 'adopt') return mover.adopt(data.id);
     if (name === 'compare') return mover.compare(data.id);

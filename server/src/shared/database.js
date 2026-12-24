@@ -10,7 +10,8 @@ export const isDatabaseError = (e) => e instanceof MongoError && e.code !== DUPL
  *
  * recordings: one entry for each file.
  *   origin    <slug>/<run>/<file> in the working folder. Unique, so a file is never entered twice.
- *   state     indexed (still in the working folder), stored, missing, quarantined
+ *   state     indexed (still in the working folder), stored, missing, quarantined,
+ *             deleting (hidden already, its file goes next), deleted
  *   work      true while a copy is in the working folder
  *   locationId, relPath, folder   the place in the storage folder, reserved before the file is moved
  */
@@ -63,6 +64,8 @@ export class Database {
       { key: { locationId: 1, folder: 1 } },
       { key: { work: 1, startUtc: 1 }, partialFilterExpression: { work: true } },
       { key: { locationId: 1, unchecked: 1, _id: 1 }, partialFilterExpression: { unchecked: true } },
+      { key: { locationId: 1, slug: 1, state: 1, endUtc: 1, size: 1 } },
+      { key: { deletedAt: 1 }, partialFilterExpression: { state: 'deleted' } },
       { key: { missingSince: 1 }, partialFilterExpression: { state: 'missing' } },
     ]);
     await this.changes.createIndex({ kind: 1, _id: -1 });

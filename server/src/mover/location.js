@@ -12,6 +12,7 @@ import { pool } from '../shared/pool.js';
 import { findProgram } from '../shared/programs.js';
 import { AskError } from '../shared/worker.js';
 import { Connection } from './connect.js';
+import { Deletion } from './deletion.js';
 import { Place, PlaceError } from './place.js';
 import { removeWorkCopy } from './remove-work-copy.js';
 
@@ -46,21 +47,29 @@ export class Location extends EventEmitter {
   #l; #db; #log; #config; #timing; #place; #others;
   #state = 'unknown'; #tries = 0; #nextVerify = 0; #space = null; #usage = null; #total = null;
   #nextUsage = 0; #nextTotal = 0; #nextCheck; #tooMany = null; #unknown = 0; #last = null; #confirmed = null; #comparing = false;
-  #finding = null; #found = null; #nextCount = 0;
+  #spaceOf; #finding = null; #found = null; #nextCount = 0;
   #toCheck = null; #badTries = new Map();
   #later = new Map();           // entry -> {tries, at}, files that could not be moved
-  #connection;
+  #connection; #deletion = null;
   #stopping = false; #deadline = Infinity; #wake = null; #kicked = false; #loop = null;
   /** When the current operation began. The program uses it to notice one that hangs. */
   busySince = null;
 
-  constructor({ location, others, installation, db, log, config, timing = {}, secret = null, attempt }) {
+  constructor({ location, others, installation, db, log, config, timing = {}, secret = null, attempt, rules = () => null, space = (place) => place.space() }) {
     super();
     this.#connection = new Connection({ root: location.root, login: location.login, secret, attempt });
     this.#l = location; this.#others = others; this.#db = db; this.#log = log; this.#config = config;
     this.#timing = { ...LOCATION_TIMING, ...timing };
     this.#nextCheck = Date.now() + this.#timing.firstCheckMs;
     this.#place = new Place({ root: location.root, id: location.id, installation, readOnly: location.readOnly === true });
+    this.#spaceOf = space;
+    // Recordings of the old system are never deleted: there is nothing here that could.
+    if (!location.readOnly) {
+      this.#deletion = new Deletion({
+        location, db, place: this.#place, log, config, rules, timing: this.#timing.deletion,
+        busy: (job) => this.#busy(job), space: () => space(this.#place), perDay: () => this.#usage?.perDay,
+      });
+    }
   }
 
   start() { this.#loop = this.#run(); }
@@ -105,6 +114,15 @@ export class Location extends EventEmitter {
     this.kick();
   }
 
+  /** The rules for deleting have changed, or recordings were marked. */
+  deletionChanged() { this.#deletion?.look(); this.kick(); }
+
+  confirmDeletion() {
+    if (!this.#deletion) throw new AskError('folder-not-ready');
+    this.#deletion.confirm();
+    this.kick();
+  }
+
   kick() { this.#kicked = true; this.#wake?.(); }
 
   status() {
@@ -115,7 +133,9 @@ export class Location extends EventEmitter {
     const cleanup = cleanupDays && u?.perDay > 0 && s && this.#total !== null
       ? { days: cleanupDays, needed: cleanupDays * u.perDay, available: s.free + this.#total, fits: cleanupDays * u.perDay <= s.free + this.#total } : null;
     const warnings = [];
-    if (this.#state === 'ok' && !this.#l.readOnly) {
+    const deletion = this.#deletion?.status() ?? null;
+    // With deleting at work, a full disk is what is wanted. Its own reasons are shown instead.
+    if (this.#state === 'ok' && !this.#l.readOnly && !(deletion.on && !deletion.why)) {
       if (s && s.free < s.total / 10) warnings.push('low-space');
       if (cleanup) { if (!cleanup.fits) warnings.push('cleanup-too-late'); } else if (daysLeft !== null && daysLeft < 7) warnings.push('soon-full');
     }
@@ -124,6 +144,7 @@ export class Location extends EventEmitter {
       id: this.#l.id, name: this.#l.name, default: this.#l.default, state: this.#state,
       total: s?.total ?? null, free: s?.free ?? null, perDay: u?.perDay ?? null, daysLeft, cleanup,
       missing: u?.missing ?? 0, unknown: this.#unknown, warnings,
+      deletion,
       finding: this.#finding && { added: this.#finding.added }, found: this.#found,
       readOnly: this.#l.readOnly === true, toCheck: this.#toCheck,
       comparing: this.#comparing, lastCheck: this.#last,
@@ -176,7 +197,11 @@ export class Location extends EventEmitter {
     if (now >= this.#nextVerify) await this.#verify();
     let moved = this.#l.readOnly ? await this.#checkOld() : await this.#moveSome();
     // What is being recorded now goes first. Finding and measuring old files uses the time in between.
-    if (!this.#l.readOnly && !moved) moved = await this.#findSome() || await this.#checkOld();
+    if (!this.#l.readOnly) {
+      const deleted = await this.#deletion.some({ pause: this.#finding !== null });
+      if (!moved) moved = await this.#findSome() || await this.#checkOld();
+      moved ||= deleted;
+    }
     if (now >= this.#nextUsage) await this.#measure(now);
     if (now >= this.#nextCheck) {
       this.#comparing = true;
@@ -195,7 +220,7 @@ export class Location extends EventEmitter {
     if (!known || known.name !== this.#l.name) await this.#db.locations.updateOne({ _id: this.#l.id }, { $set: { name: this.#l.name }, $setOnInsert: { since: new Date() } }, { upsert: true });
     // The first time in this folder: perhaps an earlier installation has left recordings here.
     if (!known && !this.#l.readOnly) this.#finding ??= { todo: null, added: 0, cameras: new Map() };
-    this.#space = await this.#busy(this.#place.space());
+    this.#space = await this.#busy(this.#spaceOf(this.#place));
     if (this.#state !== 'ok') {
       this.#log.info(`storage folder "${this.#l.name}" can be used`);
       this.#later.clear();
@@ -252,11 +277,12 @@ export class Location extends EventEmitter {
         return;
       }
       if (there === null && !await this.#busy(this.#place.take(work, relPath))) {
-        const { free } = await this.#busy(this.#place.space());
+        const { free } = await this.#busy(this.#spaceOf(this.#place));
         if (free < this.#config.recorder.minFreeGb * GB + r.size) throw new Error('the storage folder is nearly full');
         await this.#busy(this.#place.copy(work, relPath, r.size));
       }
       await recordings.updateOne({ _id: r._id }, { $set: { state: 'stored', storedAt: new Date() } });
+      this.#deletion?.added(r.size);
     }
     await this.#busy(removeWorkCopy(work, this.#place.path(relPath), r.size));
     await recordings.updateOne({ _id: r._id }, { $unset: { work: '' } });
@@ -361,13 +387,14 @@ export class Location extends EventEmitter {
       this.#finding = null;
       this.#found = f.asked || f.added ? { at: Date.now(), added: f.added } : null;
       this.#nextUsage = 0; this.#nextTotal = 0;
+      if (f.added) await this.#deletion.found();
       this.#log.info({ added: f.added }, `"${this.#l.name}" was searched for recordings`);
       return false;
     }
     const { camera, day } = f.todo[0];
     const folder = `${camera}/${day}`;
     const { recordings } = this.#db;
-    const known = new Set(await recordings.distinct('relPath', { locationId: this.#l.id, folder }));
+    const known = new Set(await recordings.distinct('relPath', { locationId: this.#l.id, folder, state: { $ne: 'deleted' } }));
     const fresh = (await names(folder)).map((n) => ({ relPath: `${folder}/${n}`, name: readOwnName(n) })).filter((x) => x.name?.camera === camera && !known.has(x.relPath));
     if (fresh.length) {
       if (!f.cameras.has(camera)) f.cameras.set(camera, await this.#cameraOf(camera));
@@ -385,6 +412,8 @@ export class Location extends EventEmitter {
       });
       this.busySince = null;
       if (list.length) {
+        // Somebody brought a deleted file back, for example out of the recycle bin of a network drive.
+        await recordings.deleteMany({ locationId: this.#l.id, folder, state: 'deleted', relPath: { $in: list.map((x) => x.relPath) } });
         try { f.added += (await recordings.insertMany(list, { ordered: false })).insertedCount; } catch (e) {
           if (!isDuplicate(e) || [e.writeErrors].flat().some((w) => w && w.code !== 11000)) throw e;
           f.added += e.insertedCount ?? 0;
@@ -467,7 +496,8 @@ export class Location extends EventEmitter {
     this.#log.info({ ...result, marked }, `"${this.#l.name}" was compared with the database`);
     const { missingEntryDays } = this.#config.storage;
     if (missingEntryDays) {
-      const { deletedCount } = await recordings.deleteMany({ ...here, state: 'missing', missingSince: { $lt: new Date(Date.now() - missingEntryDays * DAY) } });
+      const old = { $lt: new Date(Date.now() - missingEntryDays * DAY) };
+      const deletedCount = (await recordings.deleteMany({ ...here, state: 'missing', missingSince: old })).deletedCount + (await recordings.deleteMany({ ...here, state: 'deleted', deletedAt: old })).deletedCount;
       if (deletedCount) this.#log.info({ entries: deletedCount }, 'old entries of missing files were removed from the database');
     }
     this.#nextTotal = 0;

@@ -33,6 +33,7 @@ const attention = computed(() => {
   for (const p of s.parts) if (!['running', 'starting'].includes(p.state)) list.push({ key: p.name, look: 'offline', text: `${t(`part.${p.name}`)}: ${t(`state.${p.state}`)}`, page: 'diagnostics' });
   for (const f of folders.value) {
     if (!['ok', 'unknown'].includes(f.state)) list.push({ key: f.id, look: 'offline', text: `${f.name}: ${t(`folder.${f.state}`)}`, page: 'storage' });
+    if (f.deletion?.on && f.deletion.why) list.push({ key: `${f.id} deletion`, look: 'offline', text: `${f.name}: ${t('alert.deletion-stopped')}`, page: 'storage' });
     for (const w of f.warnings) list.push({ key: f.id + w, look: 'degraded', text: `${f.name}: ${t(`warning.${w}`)}`, page: 'storage' });
   }
   for (const c of cameras.value) {

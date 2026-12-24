@@ -23,9 +23,30 @@ It copies the new version beside the old one, makes a backup, and changes over. 
 
 The last three versions are kept. To go back by hand, run `update` from the package of the older version.
 
+## Delete old recordings
+
+Without this, a disk fills up and new recordings wait until there is space again.
+
+1. Open the Storage screen as an administrator, and press **Set up** at "Deleting recordings automatically".
+2. Choose how many days to keep recordings, and other numbers for single cameras if you want.
+3. Press **Show what will be deleted**, read the numbers, and only then agree. **Deleted recordings can't be brought back.**
+
+To delete a range by hand, search for it on the Playback screen and press **Delete this range**.
+
+| Archivon says | What it means |
+|---|---|
+| The clock has jumped, or the system was off for some days | Check the date and time of the computer first. A wrong year would make every recording look old |
+| The folder was added later, or recordings were found | It has recordings that are older than allowed. If they matter, copy them somewhere else before you go on |
+| Far more than on a normal day was deleted | Something else fills the disk. Look for it before you go on |
+| Deleting makes no space | A network drive often has a recycle bin. Turn it off for this folder, or let it be emptied by itself |
+| Only recordings of the last 24 hours are left | The disk is too small for your cameras |
+| The files can't be deleted | The user of the network folder needs the right to delete, not only to write |
+
+If another cleanup tool works in the same folder, turn one of the two off.
+
 ## Backup
 
-Every night after 3:00, Archivon saves its database, settings, users, camera passwords and certificate in the folder you chose. The last 14 are kept. **Recordings are not included.**
+Every night after 3:00, Archivon saves its database, settings, rules, users, camera passwords and certificate in the folder you chose. The last 14 are kept. **Recordings are not included.**
 
 - Put the folder on another disk. A backup on the disk that fails is none.
 - **The backups contain the camera passwords and the key to them.** Let only administrators read them.

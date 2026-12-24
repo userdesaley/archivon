@@ -493,7 +493,7 @@ export class Setup {
 const PROGRAM = ['versions', 'mongodb', 'service', 'for other computers', 'change.json', 'installed.json'];
 
 /** What Archivon itself makes in its data folder. The working folder and backups are not here, so they are never removed. */
-const DATA = new Set(['app.json', 'settings.json', 'sources.json', 'locations.json', 'alerts.json', 'secrets.json', 'folder-secrets.json', 'branding', 'certificate', 'database', 'logs', 'state', 'reports']);
+const DATA = new Set(['app.json', 'settings.json', 'sources.json', 'locations.json', 'alerts.json', 'deletion.json', 'secrets.json', 'folder-secrets.json', 'branding', 'certificate', 'database', 'logs', 'state', 'reports']);
 
 export function isInside(a, b) { const r = path.relative(path.resolve(b), path.resolve(a)); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); }
 

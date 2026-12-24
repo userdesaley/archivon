@@ -3,6 +3,7 @@ import { PERMISSIONS } from '../shared/permissions.js';
 import { settingsOf } from '../shared/settings.js';
 import { alertRoutes } from './alert-routes.js';
 import { MAX_LOGO } from './brand.js';
+import { deletionRoutes } from './deletion-routes.js';
 import { deviceRoutes } from './device-routes.js';
 import { SaveError } from './documents.js';
 import { overviewRoutes } from './overview-routes.js';
@@ -32,6 +33,7 @@ export function adminRoutes(c, body) {
     ...alertRoutes(c, { change, read, versions }),
     ...overviewRoutes(c, { change, read }),
     ...deviceRoutes(c, { change, read, versions }),
+    ...deletionRoutes(c, { change, read }),
     read('/api/users', 'users.view', async () => ({ users: await accounts.users(), roles: (await accounts.roles()).map(named) })),
     change('/api/users/add', 'users.manage', ({ username, name, password, role, mustChange }, who) => accounts.addUser({ username, name, password, role, mustChange: mustChange === true }, who)),
     change('/api/users/change', 'users.manage', ({ username, role, disabled }, who) => accounts.changeUser(username, { ...(role === undefined ? {} : { role }), ...(disabled === undefined ? {} : { disabled: disabled === true }) }, who)),

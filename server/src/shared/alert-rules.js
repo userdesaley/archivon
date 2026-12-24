@@ -13,6 +13,7 @@ export const RULES = {
   'recorder-broken': { value: 0, unit: 'minutes', level: 'urgent', area: 'system' },
   'folder-unavailable': { value: 5, unit: 'minutes', level: 'urgent', area: 'storage' },
   'folder-space': { value: 60, unit: 'minutes', level: 'warning', area: 'storage' },
+  'deletion-stopped': { value: 0, unit: 'minutes', level: 'urgent', area: 'storage' },
   'files-waiting': { value: 60, unit: 'minutes', level: 'warning', area: 'storage' },
   'many-missing': { value: 0, unit: 'minutes', level: 'warning', area: 'storage' },
   'damaged-files': { value: 5, unit: 'files', level: 'warning', area: 'storage' },

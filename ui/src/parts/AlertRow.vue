@@ -19,13 +19,14 @@ function explain(rule, detail) {
   if (rule === 'camera-missing') return t('alert.minutesMissing', { minutes: detail });
   if (rule === 'files-waiting' || rule === 'damaged-files') return t('alert.files', { files: number(Number(detail)) });
   if (rule === 'certificate') return /^\d+$/.test(detail) ? t('alert.daysLeft', { days: number(Number(detail)) }) : known(`https.${detail}`);
+  if (rule === 'deletion-stopped') return known(`deletion.why.${detail}`);
   if (rule === 'backup') return t('backup.failed');
   return known(`cause.${detail}`, `folder.${detail}`, `warning.${detail}`, `problem.${detail}`, `part.${detail}`);
 }
 const cameras = computed(() => props.alert.cameras ?? []);
 /** Those that are still in trouble come first. */
 const sorted = computed(() => cameras.value.toSorted((a, b) => (a.endedAt !== null) - (b.endedAt !== null) || a.name.localeCompare(b.name)));
-const page = computed(() => (props.alert.cameras ? null : props.alert.rule.startsWith('folder-') || ['many-missing', 'files-waiting'].includes(props.alert.rule) ? 'storage' : 'diagnostics'));
+const page = computed(() => (props.alert.cameras ? null : props.alert.rule.startsWith('folder-') || ['many-missing', 'files-waiting', 'deletion-stopped'].includes(props.alert.rule) ? 'storage' : 'diagnostics'));
 const lasted = computed(() => {
   const minutes = Math.max(1, Math.round(((props.alert.endedAt ?? Date.now()) - props.alert.since) / 60_000));
   return minutes < 100 ? `${number(minutes)} ${t('unit.minutes')}` : minutes < 48 * 60 ? `${number(minutes / 60, 1)} ${t('unit.hours')}` : `${number(minutes / 1440, 1)} ${t('unit.days')}`;

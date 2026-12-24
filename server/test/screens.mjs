@@ -132,6 +132,27 @@ describe('administration in real browsers', () => {
         await shows('files compared');
       });
 
+      await t.test('rules for deleting count only after somebody saw what they delete', async () => {
+        await open('storage');
+        await shows('The system deletes nothing by itself.');
+        await press('Set up');
+        await field('Keep recordings for', '0');
+        await press('Show what will be deleted');
+        assert.equal(await b.evaluate("document.querySelector('dialog[open] input[type=number]').validity.valid"), false);
+        await field('Keep recordings for', '40');
+        await press('Show what will be deleted');
+        await shows('Nothing is deleted now.');
+        assert.equal((await b.evaluate("fetch('api/deletion').then((r) => r.json())")).rules.on, false);
+        await press('Turn on');
+        await closed();
+        await shows('Recordings are kept for 40 days');
+        await press('Change', "document.querySelector('[aria-labelledby=deletion-title]')");
+        await b.evaluate("document.querySelector('dialog[open] input[type=checkbox]').click()");
+        await press('Save');
+        await closed();
+        await shows('The system deletes nothing by itself.');
+      });
+
       await t.test('alerts are counted in the menu, checked off, found again, and paused', async () => {
         await open('alerts');
         const count = "Number(document.querySelector('#menu .count')?.textContent ?? 0)";

@@ -5,6 +5,7 @@ Nobody outside of the project has examined its security yet.
 - Every page and recording needs a signed-in user with the right permission. There is no default password.
 - Nobody can give a permission that they don't have. Only administrators change roles and other administrators.
 - With a password that is good for one sign-in, nothing but choosing a new one is possible, on every address.
+- Only administrators may delete recordings, unless they give this permission to another role. Deleting is noted in the audit log before it happens. Somebody with this permission can remove evidence for good, so give it to very few people.
 - A logo is checked by its content. An SVG file with scripts or outside links is refused.
 - Anyone who may manage cameras or storage folders can make the server receive from a network address or test a folder. Give these permissions only to people you trust.
 - Camera passwords are encrypted in the data folder, but the key is in the same folder, because Archivon must start without anybody present. Who can read the whole data folder, or is an administrator of the computer, can get them. Give each camera a user that may only watch.

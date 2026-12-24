@@ -35,6 +35,8 @@ export class Place {
   /** `readOnly`: a folder of the old system. It has no marker, and nothing is ever written there. */
   constructor({ root, id, installation, readOnly = false }) { this.#readOnly = readOnly; this.#root = root; this.#id = id; this.#owner = installation; }
 
+  get readOnly() { return this.#readOnly; }
+
   path(rel) { return path.join(this.#root, ...rel.split('/')); }
 
   /**

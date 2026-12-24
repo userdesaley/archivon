@@ -4,7 +4,7 @@ import { get } from '../lib/api.js';
 import { momentsOf, nextDate } from '../lib/time.js';
 import { ended, t, when } from '../lib/store.js';
 
-const ACTIONS = ['sign-in', 'sign-in-failed', 'sign-in-blocked', 'sign-out', 'playback', 'user-added', 'user-changed', 'password-changed', 'sessions-ended', 'role-added', 'role-changed', 'role-removed', 'settings-changed', 'brand-changed', 'cameras-changed', 'cameras-brought-back', 'locations-changed', 'locations-brought-back', 'settings-brought-back', 'camera-restarted', 'part-restarted', 'missing-confirmed', 'folder-taken-over', 'recordings-search', 'alerts-changed', 'alerts-brought-back', 'alerts-paused', 'alerts-resumed', 'report-downloaded'];
+const ACTIONS = ['sign-in', 'sign-in-failed', 'sign-in-blocked', 'sign-out', 'playback', 'user-added', 'user-changed', 'password-changed', 'sessions-ended', 'role-added', 'role-changed', 'role-removed', 'settings-changed', 'brand-changed', 'cameras-changed', 'cameras-brought-back', 'locations-changed', 'locations-brought-back', 'settings-brought-back', 'camera-restarted', 'part-restarted', 'missing-confirmed', 'folder-taken-over', 'recordings-search', 'recordings-deleted', 'recordings-cleaned', 'deletion-changed', 'deletion-went-on', 'alerts-changed', 'alerts-brought-back', 'alerts-paused', 'alerts-resumed', 'report-downloaded'];
 const entries = ref(null);
 const more = ref(false);
 const form = ref({ who: '', action: '', from: '', to: '' });
@@ -46,7 +46,7 @@ function words(d) {
     <thead><tr><th scope="col">{{ t('audit.time') }}</th><th scope="col">{{ t('login.username') }}</th><th scope="col">{{ t('audit.action') }}</th><th scope="col">{{ t('audit.details') }}</th><th scope="col">{{ t('audit.computer') }}</th></tr></thead>
     <tbody><tr v-for="e in entries" :key="e.id">
       <th scope="row"><bdi dir="ltr" class="mono">{{ when(e.at) }}</bdi></th>
-      <td :data-label="t('login.username')"><bdi>{{ e.username ?? t('audit.byCommand') }}</bdi></td>
+      <td :data-label="t('login.username')"><bdi>{{ e.username ?? t(e.action === 'recordings-cleaned' ? 'audit.byItself' : 'audit.byCommand') }}</bdi></td>
       <td :data-label="t('audit.action')">{{ t(`audit.${e.action}`) }}</td>
       <td :data-label="t('audit.details')" class="soft break"><div><span v-if="!words(e.detail).length">—</span><span v-for="w in words(e.detail)" :key="w" class="line"><bdi>{{ w }}</bdi></span></div></td>
       <td :data-label="t('audit.computer')"><bdi dir="ltr" class="mono">{{ e.ip ?? '—' }}</bdi></td>

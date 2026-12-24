@@ -1,5 +1,8 @@
 import { EventEmitter } from 'node:events';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { Database } from '../shared/database.js';
+import { parseDeletion } from '../shared/deletion.js';
 import { ListFile } from '../shared/list-file.js';
 import { Secrets } from '../shared/secrets.js';
 import { AskError } from '../shared/worker.js';
@@ -16,13 +19,13 @@ const TIMING = { listMs: 2_000, statusMs: 2_000, hangMs: 10 * 60_000 };
  * because a dead server can hold up every file operation of a program for a long time.
  */
 export class Mover extends EventEmitter {
-  #config; #log; #timing; #locationTiming; #db; #list; #installation; #secrets; #attempt;
+  #config; #log; #timing; #locationTiming; #db; #list; #installation; #secrets; #attempt; #space; #rules = null; #rulesText = null;
   #locations = new Map(); #problems = new Set(); #timers = new Set(); #stopping = false;
   #work = Promise.resolve(); #trying = 0;
 
-  constructor({ config, log, timing = {}, locationTiming = {}, attempt = signIn }) {
+  constructor({ config, log, timing = {}, locationTiming = {}, attempt = signIn, space }) {
     super();
-    this.#attempt = attempt; this.#secrets = new Secrets(config.dataDir, 'folder-secrets');
+    this.#space = space; this.#attempt = attempt; this.#secrets = new Secrets(config.dataDir, 'folder-secrets');
     this.#config = config; this.#log = log;
     this.#timing = { ...TIMING, ...timing }; this.#locationTiming = locationTiming;
     this.#db = config.database.uri ? new Database(config.database.uri) : null;
@@ -35,10 +38,12 @@ export class Mover extends EventEmitter {
   async start() {
     this.#installation = await installationId(this.#config.dataDir);
     await this.#loadSecrets();
+    await this.#loadRules();
     await this.#list.load();
     this.#reconcile();
     this.#every(this.#timing.listMs, async () => {
       if (await this.#loadSecrets()) this.#reconcile();
+      if (await this.#loadRules()) for (const { location } of this.#locations.values()) location.deletionChanged();
       try { await this.#list.check(); } catch (e) { this.#log.error(e, 'the list of storage folders could not be read'); }
       this.#problem('no-location', !this.#list.items.some((l) => !l.readOnly));
     });
@@ -49,6 +54,20 @@ export class Mover extends EventEmitter {
       }
       this.emit('status', this.status());
     });
+  }
+
+  /** The rules for deleting recordings. With a mistake in them, nothing is deleted. Returns true when they changed. */
+  async #loadRules() {
+    let text = '{}';
+    try { text = await readFile(path.join(this.#config.dataDir, 'deletion.json'), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') return false; }
+    if (text === this.#rulesText) return false;
+    this.#rulesText = text;
+    let value = null;
+    try { value = JSON.parse(text.replace(/^\uFEFF/, '')); } catch { /* reported below */ }
+    this.#rules = parseDeletion(value).rules ?? null;
+    this.#problem('deletion-invalid', this.#rules === null);
+    if (!this.#rules) this.#log.error('deletion.json has a mistake, nothing is deleted');
+    return true;
   }
 
   /** Returns true when a password changed. */
@@ -95,6 +114,9 @@ export class Mover extends EventEmitter {
     try { await x.adopt(); } catch (e) { if (e instanceof PlaceError) throw new AskError('folder-not-ready'); throw e; }
   }
 
+  confirmDeletion(id) { return this.#location(id).confirmDeletion(); }
+  /** Somebody marked recordings on the screen. */
+  marked() { for (const { location } of this.#locations.values()) location.deletionChanged(); }
   find(id) { this.#location(id).find(); }
   compare(id) { this.#location(id).compare(); }
   confirmMissing(id, token) { return this.#location(id).confirmMissing(token); }
@@ -135,7 +157,7 @@ export class Mover extends EventEmitter {
     if (this.#stopping) return;
     for (const l of items) {
       if (this.#locations.has(l.id)) continue;
-      const location = new Location({ location: l, others: ids.filter((id) => id !== l.id), installation: this.#installation, db: this.#db, log: this.#log, config: this.#config, timing: this.#locationTiming, secret: this.#secrets.get(l.id), attempt: this.#attempt });
+      const location = new Location({ location: l, others: ids.filter((id) => id !== l.id), installation: this.#installation, db: this.#db, log: this.#log, config: this.#config, timing: this.#locationTiming, secret: this.#secrets.get(l.id), attempt: this.#attempt, rules: () => this.#rules, space: this.#space });
       location.on('moved', () => this.emit('moved'));
       location.on('database', (ok, e) => this.#database(ok, e));
       this.#locations.set(l.id, { key: key(l), location });

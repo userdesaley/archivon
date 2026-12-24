@@ -27,7 +27,7 @@ function storage({ indexing, storage: mover }, now) {
     problems: [...new Set([...(fresh(indexing) ? indexing.problems : []), ...(fresh(mover) ? mover.problems : [])])],
     waiting: fresh(indexing) ? indexing.waiting : null,
     quarantine: fresh(indexing) ? indexing.quarantine : null,
-    locations: fresh(mover) ? locations : locations.map(({ id, name }) => ({ id, name, state: 'unknown', total: null, free: null, perDay: null, daysLeft: null, cleanup: null, missing: 0, unknown: 0, warnings: [], toCheck: null })),
+    locations: fresh(mover) ? locations : locations.map(({ id, name }) => ({ id, name, state: 'unknown', total: null, free: null, perDay: null, daysLeft: null, cleanup: null, missing: 0, unknown: 0, warnings: [], deletion: null, toCheck: null })),
   };
 }
 

@@ -1,12 +1,14 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
-import { CircleHelp, Maximize, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX } from '@lucide/vue';
-import { get } from '../lib/api.js';
+import { CircleHelp, Maximize, Pause, Play, SkipBack, SkipForward, Trash2, Volume2, VolumeX } from '@lucide/vue';
+import { get, post } from '../lib/api.js';
 import { Player } from '../lib/player.js';
 import { jump, nearest } from '../lib/spans.js';
 import { clock, dateText, israel, momentsOf, rangeOf } from '../lib/time.js';
-import { bytes, ended, language, note, number, place, t } from '../lib/store.js';
+import { bytes, ended, language, may, note, number, place, say, t, when } from '../lib/store.js';
 import CameraPicker from '../parts/CameraPicker.vue';
+import FormDialog from '../parts/FormDialog.vue';
+import PhraseText from '../parts/PhraseText.vue';
 import TimeLine from '../parts/TimeLine.vue';
 
 const RATES = [0.5, 1, 2, 4, 8, 16];
@@ -106,6 +108,27 @@ function neighbour(step) {
 function setRate(r) { rate.value = r; player.rate(r); }
 function setMuted(m) { muted.value = m; video.value.muted = m; }
 function full() { if (document.fullscreenElement) document.exitFullscreen(); else stage.value.requestFullscreen?.(); }
+
+// --- deleting this range
+const deleting = ref(null);
+const doomed = ref(null);                                         // what the server says would be deleted
+const word = ref('');
+async function askDelete() {
+  const { camera, from, to } = result.value;
+  try {
+    doomed.value = { range: { camera: camera.id, from, to }, ...await post('api/recordings/delete-preview', { camera: camera.id, from, to }) };
+    word.value = '';
+    player.pause();
+    deleting.value.open();
+  } catch (e) { if (!ended(e)) say(`error.${e.code}`, true); }
+}
+async function remove() {
+  const { range: r, files, from, to } = doomed.value;
+  if (word.value.trim().toLowerCase() !== t('delete.word').toLowerCase()) throw Object.assign(new Error(), { code: 'delete-word' });
+  await post('api/recordings/delete', { ...r, files, first: from, last: to });
+  say('delete.done', false, { files: number(files) });
+  search(r.camera, r.from, r.to, at.value ?? r.from, false);
+}
 
 /** Keeps the moment in the address, so it can be bookmarked or sent to somebody. */
 function remember(ms, soon = false) {
@@ -229,9 +252,23 @@ onBeforeUnmount(() => { player?.close(); clearInterval(timer); document.removeEv
           <div v-if="segments.some((s) => s.kind === 'deleted')"><dt>{{ t('kind.deleted') }}</dt><dd><bdi class="mono">{{ number(segments.filter((s) => s.kind === 'deleted').length) }}</bdi></dd></div>
         </dl>
         <p v-if="foreign" class="soft">{{ t('range.foreign') }}</p>
+        <button v-if="may('recordings.delete') && segments.some((s) => s.kind !== 'deleted')" type="button" @click="askDelete"><Trash2 :size="18" aria-hidden="true" />{{ t('delete.button') }}</button>
       </section>
     </aside>
   </div>
+
+  <FormDialog ref="deleting" danger action="delete.submit" :title="t('delete.title')" :save="remove" :blocked="!doomed?.files">
+    <template v-if="doomed">
+      <p v-if="doomed.files" class="notice bad"><strong><bdi>{{ doomed.camera }}</bdi></strong><span class="line"><PhraseText name="delete.what" :values="{ from: when(doomed.from), to: when(doomed.to), files: number(doomed.files), size: bytes(doomed.bytes) }" /></span></p>
+      <p v-else class="notice">{{ t('delete.nothing') }}</p>
+      <p v-if="doomed.moving" class="soft">{{ t('delete.moving', { files: number(doomed.moving) }) }}</p>
+      <p v-if="doomed.stay" class="soft">{{ t('delete.stay', { files: number(doomed.stay) }) }}</p>
+      <template v-if="doomed.files">
+        <p>{{ t('delete.forever') }}</p>
+        <label><PhraseText name="delete.type" :values="{ word: t('delete.word') }" /><input v-model="word" required dir="auto" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+      </template>
+    </template>
+  </FormDialog>
 
   <dialog ref="help" aria-labelledby="help-title">
     <h2 id="help-title">{{ t('help.title') }}</h2>

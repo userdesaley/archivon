@@ -2,7 +2,7 @@ import { maySee } from '../shared/permissions.js';
 
 const HOUR = 3_600_000;
 const LONGEST_FILE_MS = 10 * 60_000;                              // files are about a minute; this bounds the search
-const KINDS = { indexed: 'ok', stored: 'ok', quarantined: 'damaged', missing: 'deleted' };
+const KINDS = { indexed: 'ok', stored: 'ok', quarantined: 'damaged', missing: 'deleted', deleting: 'deleted', deleted: 'deleted' };
 
 const PLAYABLE = new Set(['h264', 'hevc']);                       // the old system recorded whatever came
 
@@ -41,6 +41,12 @@ export class Recordings {
     if (typeof id !== 'string') return null;
     const s = await this.#db.sources.findOne({ _id: id });
     return s && maySee(user.groups, s.groups) ? { id: s._id, name: s.name } : null;
+  }
+
+  /** The entries of a range as they are in the database, for deleting. */
+  entries(cameraId, from, to) {
+    return this.#db.recordings.find({ sourceId: cameraId, startUtc: { $gt: new Date(from - LONGEST_FILE_MS), $lt: new Date(to) }, endUtc: { $gt: new Date(from) } },
+      { projection: { state: 1, startUtc: 1, endUtc: 1, size: 1, work: 1, keep: 1, locationId: 1, relPath: 1 } }).sort({ startUtc: 1 }).toArray();
   }
 
   /**

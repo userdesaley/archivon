@@ -70,6 +70,7 @@ test('each problem starts an alert at its time, and ends two minutes after it is
     ['recorder-broken', 0, (c, on) => { c.recorder = on ? ['ffmpeg-missing'] : []; }],
     ['folder-unavailable', 5, (c, on) => { c.folder.state = on ? 'unreachable' : 'ok'; }],
     ['folder-space', 60, (c, on) => { c.folder.warnings = on ? ['soon-full'] : []; }],
+    ['deletion-stopped', 0, (c, on) => { c.folder.deletion = { on: true, why: on ? 'too-much' : null }; }],
     ['files-waiting', 0, (c, on) => { c.waiting = on ? { files: 7, oldestMs: 61 * 60_000 } : { files: 0, oldestMs: null }; }],
     ['many-missing', 0, (c, on) => { c.folder.warnings = on ? ['too-many-missing'] : []; }],
     ['database', 2, (c, on) => { c.mover = on ? ['database'] : []; c.indexer = on ? ['database'] : []; }],

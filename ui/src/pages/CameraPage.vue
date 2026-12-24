@@ -60,7 +60,7 @@ const clock = (at) => when(at).slice(-8, -3);
         <dl>
           <div><dt>{{ t('details.playable') }}</dt><dd><bdi dir="ltr" class="mono">{{ number(data.day.playable.files) }}</bdi></dd></div>
           <div><dt>{{ t('details.damaged') }}</dt><dd><bdi dir="ltr" class="mono">{{ number(data.day.damaged) }}</bdi></dd></div>
-          <div><dt>{{ t('folder.missing') }}</dt><dd><bdi dir="ltr" class="mono">{{ number(data.day.deleted) }}</bdi></dd></div>
+          <div><dt>{{ t('kind.deleted') }}</dt><dd><bdi dir="ltr" class="mono">{{ number(data.day.deleted) }}</bdi></dd></div>
         </dl>
         <p v-if="data.last?.codec && data.last.codec !== 'h264'" class="soft">{{ t('try.codec') }}</p></section>
     </div>

@@ -82,7 +82,7 @@ Never teach people to click a browser warning away. They would do the same when 
 Add them on the Storage screen. The service needs the right to write there:
 
 - **A folder on this computer:** `install.ps1 allow D:\Recordings`
-- **A network folder that wants a name and password:** type the path, such as `\\<server>\<folder>`, on the Storage screen. Fields for the user name and password appear. The user must be allowed to write there, in the share and in the folder. `DOMAIN\user` works too. Then press "Check folder".
+- **A network folder that wants a name and password:** type the path, such as `\\<server>\<folder>`, on the Storage screen. Fields for the user name and password appear. The user must be allowed to write there, in the share and in the folder, and also to delete if Archivon should delete old recordings. `DOMAIN\user` works too. Then press "Check folder".
 - **A network folder in a domain, without a password:** leave the user name empty, and give the computer account of the server, such as `ORG\SERVER$`, the right to change files.
 
 Use the complete path, not a letter such as `Z:`. A drive letter belongs to the person who signed in to Windows, and the service can't see it.

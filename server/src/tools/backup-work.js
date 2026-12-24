@@ -11,7 +11,7 @@ import { writeWhole } from '../shared/write-whole.js';
 
 const NAME = /^archivon-backup-\d{8}T\d{6}$/;
 const PART = /^archivon-backup-\d{8}T\d{6}\.part$/;
-const FILES = ['app.json', 'settings.json', 'sources.json', 'locations.json', 'alerts.json', 'secrets.json', 'folder-secrets.json', 'state/secrets.key', 'state/installation.json', 'state/alerts.json'];
+const FILES = ['app.json', 'settings.json', 'sources.json', 'locations.json', 'alerts.json', 'deletion.json', 'secrets.json', 'folder-secrets.json', 'state/secrets.key', 'state/installation.json', 'state/alerts.json'];
 const FOLDERS = ['branding', 'certificate'];
 const SKIP = new Set(['sessions', 'throttle']);                   // nobody stays signed in over a restore
 const DAY = 86_400_000;

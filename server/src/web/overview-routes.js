@@ -32,7 +32,7 @@ export function overviewRoutes(c, { change, read }) {
         status: statusFor(user, c.getState()).recording.cameras.find((x) => x.id === source.id) ?? null,
         past, hour: hours.cameras.find((x) => x.id === source.id) ?? null,
         last: last && { start: last.startUtc, end: last.endUtc, size: last.size, audio: last.hasAudio ?? false, ...last.video },
-        day: { playable: of('indexed', 'stored'), damaged: of('quarantined').files, deleted: of('missing').files },
+        day: { playable: of('indexed', 'stored'), damaged: of('quarantined').files, deleted: of('missing', 'deleting', 'deleted').files },
       };
     }),
     read('/api/diagnostics', 'system.diagnostics', async ({ user }) => ({ parts: statusFor(user, c.getState()).parts, versions: await diagnostics.versions(), logs: await diagnostics.names(user) })),

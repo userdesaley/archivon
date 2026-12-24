@@ -29,6 +29,7 @@ ul { padding: 0; list-style: none; }
 .between { justify-content: space-between; }
 .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; }
 .notice { padding: 10px 14px; border: 1px solid var(--degraded); border-radius: 10px; }
+bdi.whole { white-space: nowrap; }
 .notice.good { border-color: var(--healthy); }
 .wrong { color: var(--offline); font-size: 14px; }
 .notice.bad { border-color: var(--offline); }

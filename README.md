@@ -23,7 +23,8 @@ The cameras and pictures here are made up.
 - Record RTSP, UDP, HTTP, HLS and RTMP sources in segments of about one minute. The video must be H.264 or H.265 and is not converted.
 - Find and play recordings on a timeline.
 - Show the health of every source and how much disk space is left.
-- It has no live view, and it never deletes recordings.
+- Delete old recordings, if you want it: after a number of days, and the oldest first when a disk gets full. This is off until an administrator turns it on.
+- It has no live view.
 
 ## Install it on a server
 
@@ -195,9 +196,19 @@ The screen keeps the storage folders in `locations.json` in the data folder. You
 
 A file is called, for example, `gate-north\2026-12-18\gate-north_20261218T213000+0200.ts`. The time is Israel time, and the offset keeps the repeated hour in October apart.
 
-**Archivon never deletes a stored recording.** It removes its working copy of a file after the stored copy is complete.
+### Deleting recordings
 
-**If you use a cleanup tool:** let it work in the storage folder, never in the working folder, and include `.ts` files. Archivon compares the folder with its database every 6 hours and marks what is gone. It marks nothing when the folder can't be reached, when the file `.nvr-location` in it is missing or wrong, or when more than 20 % is missing at once. If that was on purpose, confirm it on the storage screen. A folder of an earlier installation can be taken over there, too, and its recordings are listed again.
+**Archivon deletes nothing by itself until an administrator turns it on** on the Storage screen. Before that, it shows how many recordings would go, how large they are, and how new the newest one is.
+
+- **After a number of days,** with other numbers for single cameras.
+- **When a disk gets full,** the oldest recordings of that folder go first. Suggested: when less than 5 % or 20 GB is free.
+- **By hand,** on the Playback screen: a camera and a range. Administrators may do this at first; the permission "Delete recordings" can be given to other roles.
+
+**A deleted recording can't be brought back.** Automatic deletion never touches recordings of the last 24 hours, files that Archivon did not record, folders without its mark, or recordings of an older system. It stops and asks when something looks wrong: the clock has jumped, old recordings were just found or added, far more than on a normal day would go, or deleting makes no space, as with a network drive that has a recycle bin. Every deletion is in the audit log.
+
+The rules are in `deletion.json`. A change in the file counts only after somebody has opened and saved the rules on the screen.
+
+**If you use another cleanup tool** instead: use only one of the two in a folder. Let it work in the storage folder, never in the working folder, and include `.ts` files. Archivon compares the folder with its database every 6 hours and marks what is gone. It marks nothing when the folder can't be reached, when the file `.nvr-location` in it is missing or wrong, or when more than 20 % is missing at once. If that was on purpose, confirm it on the storage screen. A folder of an earlier installation can be taken over there, too, and its recordings are listed again.
 
 ## Take over an older recording system
 

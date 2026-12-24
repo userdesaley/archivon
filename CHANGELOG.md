@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.6
+
+- Deleting recordings, if an administrator turns it on: after a number of days, with other numbers for single cameras, and the oldest first when a disk gets full. The screen shows first what will be deleted.
+- Deleting a range of one camera by hand, on the Playback screen, with a new permission that only administrators have at first.
+- Deleting stops and asks when the clock has jumped, old recordings were found or added, far more than usual would go, or no space is gained. There is an alert for it.
+- The terms of use say that deleted recordings can't be brought back.
+
 ## 1.0.5
 
 - Recordings of an earlier installation are found in the storage folder and listed again, by themselves when the folder is added or taken over, or with "Find existing recordings" on the Storage screen.

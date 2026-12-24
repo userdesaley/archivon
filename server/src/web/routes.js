@@ -105,6 +105,6 @@ export function routes(c) {
 
     { method: 'get', path: '/api/status', access: 'health.view', handle: (req, res) => { res.json(statusFor(req.user, c.getState())); } },
     { method: 'get', path: '/api/status/live', access: 'health.view', handle: live },
-    ...adminRoutes(c, body),
+    ...adminRoutes({ ...c, recordings }, body),
   ];
 }

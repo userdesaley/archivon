@@ -1,6 +1,6 @@
 /** Everything a role can allow. Screens and addresses that don't exist yet are listed too, so roles need no change later. */
 export const PERMISSIONS = [
-  'playback.view', 'playback.export',
+  'playback.view', 'playback.export', 'recordings.delete',
   'sources.view', 'sources.manage', 'sources.restart',
   'storage.view', 'storage.manage',
   'health.view', 'alerts.view', 'alerts.manage',

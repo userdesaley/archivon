@@ -4,7 +4,8 @@ import { FolderPlus } from '@lucide/vue';
 import { cleanPath, shareOf } from '../../../server/src/shared/network-path.js';
 import { get, post } from '../lib/api.js';
 import { polled } from '../lib/polled.js';
-import { ago, bytes, ended, may, number, say, t, when } from '../lib/store.js';
+import { ago, bytes, ended, may, number, say, session, t, when } from '../lib/store.js';
+import DeletionCard from '../parts/DeletionCard.vue';
 import FieldLine from '../parts/FieldLine.vue';
 import FormDialog from '../parts/FormDialog.vue';
 import HistoryList from '../parts/HistoryList.vue';
@@ -65,6 +66,12 @@ async function askRemove() {
 async function remove() { await post('api/locations/remove', { id: asked.value.id, version: version.value }); editing.value.close(); say('storage.removed'); await refresh(); }
 async function find(f) { try { await post('api/locations/find', { id: f.id }); say('storage.findStarted'); await load(); } catch (e) { if (!ended(e)) say(`error.${e.code}`, true); } }
 async function compare(f) { try { await post('api/locations/compare', { id: f.id }); say('storage.comparing'); await load(); } catch (e) { if (!ended(e)) say(`error.${e.code}`, true); } }
+// Deleting has stopped and waits for somebody. First the numbers, then a yes to them.
+const mayDelete = may('recordings.delete') && session.user.groups === null;
+const ASKS = ['clock', 'new-folder', 'found', 'too-much', 'not-freed'];
+const goingOn = ref(null);
+async function askGoOn(f) { try { asked.value = { id: f.id, name: f.name, ...await post('api/deletion/stopped', { id: f.id }) }; goingOn.value.open(); } catch (e) { if (!ended(e)) say(`error.${e.code}`, true); } }
+async function goOn() { await post('api/deletion/go-on', { id: asked.value.id, files: asked.value.files }); say('deletion.goesOn'); await load(); }
 const adopting = ref(null);
 function askAdopt(f) { asked.value = { id: f.id, name: f.name, root: f.root }; adopting.value.open(); }
 async function adopt() { await post('api/locations/adopt', { id: asked.value.id }); say('storage.adopted'); await refresh(); }
@@ -98,7 +105,13 @@ onMounted(load);
         <p v-if="f.status.finding" class="notice" role="status">{{ t('storage.finding', { added: number(f.status.finding.added) }) }}</p>
         <p v-else-if="f.status.found" class="soft">{{ t('storage.found', { added: number(f.status.found.added) }) }}</p>
         <p v-if="f.readOnly ? f.status.toCheck !== null : f.status.toCheck" class="soft">{{ f.status.toCheck ? t('storage.toCheck', { files: number(f.status.toCheck) }) : t('storage.allChecked') }}</p>
-        <p v-if="f.status.cleanup" class="soft"><PhraseText name="folder.cleanup" :values="{ days: number(f.status.cleanup.days), needed: bytes(f.status.cleanup.needed), available: bytes(f.status.cleanup.available) }" /></p>
+        <template v-if="f.status.deletion?.on">
+          <p v-if="f.status.deletion.why" class="notice bad" role="alert"><strong>{{ t('deletion.stopped') }}</strong> {{ t(`deletion.why.${f.status.deletion.why}`) }} <button v-if="mayDelete && ASKS.includes(f.status.deletion.why)" type="button" @click="askGoOn(f)">{{ t('deletion.askGoOn') }}</button></p>
+          <p v-if="f.status.deletion.today" class="soft"><PhraseText name="deletion.today" :values="{ files: number(f.status.deletion.today.files), size: bytes(f.status.deletion.today.bytes) }" /></p>
+          <p v-if="f.status.deletion.oldest" class="soft"><PhraseText name="deletion.oldest" :values="{ at: when(f.status.deletion.oldest) }" /></p>
+        </template>
+        <p v-if="f.status.deletion?.waiting" class="soft">{{ t('deletion.waiting', { files: number(f.status.deletion.waiting) }) }}</p>
+        <p v-if="f.status.cleanup && !f.status.deletion?.on" class="soft"><PhraseText name="folder.cleanup" :values="{ days: number(f.status.cleanup.days), needed: bytes(f.status.cleanup.needed), available: bytes(f.status.cleanup.available) }" /></p>
         <p v-if="f.status.lastCheck" class="soft">{{ t('storage.result', { checked: number(f.status.lastCheck.checked), missing: number(f.status.lastCheck.missing), returned: number(f.status.lastCheck.returned), unknown: number(f.status.lastCheck.unknown) }) }}</p>
       </template>
       <div v-if="manage" class="row">
@@ -110,6 +123,7 @@ onMounted(load);
     </article>
     <p v-if="waiting" :class="waiting.oldestMs > 3_600_000 ? 'notice' : 'soft'"><PhraseText :name="waiting.oldestMs > 3_600_000 ? 'storage.waitingLong' : 'storage.waiting'" :values="{ files: number(waiting.files), size: bytes(waiting.bytes), since: ago(waiting.oldestMs) }" /></p>
     <p v-if="!lost && data.quarantine" class="soft"><PhraseText name="storage.quarantine" :values="{ files: number(data.quarantine) }" /></p>
+    <DeletionCard @changed="load" />
     <HistoryList ref="history" path="api/locations" :version="data.version" manage="storage.manage" fields="field" @changed="refresh" />
   </template>
 
@@ -132,6 +146,13 @@ onMounted(load);
     <p>{{ t('storage.removeAsk') }}</p>
     <p v-if="asked.files" class="notice">{{ t('storage.removeFiles', { files: number(asked.files) }) }}</p>
     <p v-if="asked.cameras" class="notice">{{ t('storage.removeCameras', { cameras: number(asked.cameras) }) }}</p>
+  </FormDialog>
+  <FormDialog ref="goingOn" :danger="asked.files > 0" action="deletion.goOn" :title="`${t('deletion.title')}: ${asked.name}`" :save="goOn" :blocked="!!asked.away?.length">
+    <p v-if="asked.why">{{ t(`deletion.why.${asked.why}`) }}</p>
+    <p v-if="asked.away?.length" class="notice bad">{{ t('error.folder-not-ready') }}</p>
+    <p v-else-if="asked.files" class="notice bad"><strong><PhraseText name="deletion.preview" :values="{ files: number(asked.files), size: bytes(asked.bytes), until: when(asked.until) }" /></strong></p>
+    <p v-else class="notice good">{{ t('deletion.previewNone') }}</p>
+    <p class="soft">{{ t('deletion.about') }}</p>
   </FormDialog>
   <FormDialog ref="adopting" action="storage.adopt" :title="`${t('storage.adopt')}: ${asked.name}`" :save="adopt">
     <p class="break"><bdi dir="ltr" class="mono">{{ asked.root }}</bdi></p>

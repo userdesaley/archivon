@@ -3,7 +3,7 @@ import { ref, useId } from 'vue';
 import { ended, t } from '../lib/store.js';
 
 // A window with a form. `save` does the work; what it throws is shown, and the window stays open.
-const props = defineProps({ title: { type: String, required: true }, save: { type: Function, required: true }, action: { type: String, default: 'action.save' }, danger: Boolean, wide: Boolean });
+const props = defineProps({ title: { type: String, required: true }, save: { type: Function, required: true }, action: { type: String, default: 'action.save' }, danger: Boolean, wide: Boolean, blocked: Boolean });
 const emit = defineEmits(['closed']);
 const dialog = ref(null);
 const problem = ref(null);
@@ -31,7 +31,7 @@ defineExpose({ open, close });
       <h2 :id="id">{{ title }}</h2>
       <slot />
       <p v-if="problem" class="notice bad" role="alert">{{ problem }}</p>
-      <div class="row"><button type="submit" :class="danger ? 'danger' : 'primary'" :disabled="busy">{{ t(action) }}</button><button type="button" @click="close">{{ t('action.cancel') }}</button></div>
+      <div class="row"><button type="submit" :class="danger ? 'danger' : 'primary'" :disabled="busy || blocked">{{ t(action) }}</button><button type="button" @click="close">{{ t('action.cancel') }}</button></div>
     </form>
   </dialog>
 </template>

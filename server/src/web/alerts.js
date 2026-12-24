@@ -22,7 +22,7 @@ const MOST = 500;                                                 // old ones th
 /** These need a person. A camera that is just not there has no cause. */
 const REFUSED = new Set(['login', 'camera-full', 'not-found', 'certificate', 'codec', 'password-missing', 'type-missing', 'no-video', 'port-in-use', 'network-card']);
 const BROKEN = ['ffmpeg-missing', 'work-folder', 'ffprobe-missing'];
-const MISTAKES = ['sources-invalid', 'sources-missing', 'secrets-damaged', 'locations-invalid', 'locations-missing'];
+const MISTAKES = ['sources-invalid', 'sources-missing', 'secrets-damaged', 'locations-invalid', 'locations-missing', 'deletion-invalid'];
 
 /**
  * Notices problems and keeps the alerts about them. Nothing is sent anywhere: the screens ask.
@@ -116,6 +116,7 @@ export class Alerts {
       problems.push(...reports.storage.problems);
       for (const l of reports.storage.locations) {
         if (!['ok', 'unknown'].includes(l.state)) add('folder-unavailable', l.id, { name: l.name, detail: l.state });
+        if (l.deletion?.on && l.deletion.why) add('deletion-stopped', l.id, { name: l.name, detail: l.deletion.why });
         for (const w of l.warnings) add(w === 'too-many-missing' ? 'many-missing' : 'folder-space', `${l.id} ${w}`, { name: l.name, detail: w });
       }
     }
@@ -158,7 +159,7 @@ export class Alerts {
   #sourceOf(key) {
     const rule = key.split(' ')[0];
     if (rule.startsWith('camera-') || rule === 'recording-paused') return ['cameras'];
-    if (rule.startsWith('folder-') || rule === 'many-missing') return ['storage'];
+    if (rule.startsWith('folder-') || ['many-missing', 'deletion-stopped'].includes(rule)) return ['storage'];
     if (['files-waiting', 'damaged-files'].includes(rule)) return ['indexing'];
     if (['part-failing', 'certificate', 'backup'].includes(rule)) return [];
     return ['cameras', 'indexing', 'storage'];
