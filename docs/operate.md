@@ -21,6 +21,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 update
 
 It copies the new version beside the old one, makes a backup, and changes over. Recording stops for a few seconds. If the new version doesn't run well within two minutes, the old one comes back by itself and the reason is shown. If the power fails in the middle, run the command again.
 
+**Open pages:** a page that was open during the update notices the new version within about a minute and loads itself again. It waits while somebody types, plays a recording, arranges cameras or uses the full screen. Pages of version 1.1.0 and older can't do this: press Ctrl+F5 once after the update.
+
 The last three versions are kept. To go back by hand, run `update` from the package of the older version.
 
 ## Delete old recordings
@@ -104,6 +106,8 @@ The backup is checked completely before anything changes. The settings from befo
 | It opens on the server, at `http://127.0.0.1:8480/`, but not elsewhere | Look at the certificate on the Diagnostics screen, then at the firewall, then whether the name leads to the server: `Resolve-DnsName <name>` |
 | The browser warns about the certificate | The file of Archivon's own authority is missing on that computer, or somebody typed another name than the one the certificate is for |
 | "This address is not known", although the server answers | The name is missing in `web.network.names` in `app.json`. Add it and restart the service |
+| After an update a screen is missing, or the page looks wrong | The browser still shows the page from before. Press Ctrl+F5 |
+| Nothing was recorded for hours, for all cameras | The computer was probably asleep. Archivon doesn't keep it awake. Turn sleep off in the power settings of Windows, and on a laptop also for the closed lid |
 | A camera is offline | The Cameras screen names the reason. "Wrong password" is tried only every five minutes |
 | "The folder has the mark of another installation" | This happens after installing Archivon again. Archivon keeps a small file `.nvr-location` in each storage folder, so that two of them never use the same one. If no other Archivon uses the folder, press "Use this folder" on the Storage screen. Don't delete the file by hand. Its recordings are then listed again |
 | Recordings wait in the working folder | The storage folder can't be reached, or the service may not write there. See "Storage folders" in [install.md](install.md) |

@@ -4,6 +4,7 @@
 
 - The check mark of an alert had a black background and its word was below it. It looks as before again.
 - An open page notices an update of Archivon and loads itself again, but not while somebody types, plays a recording, arranges cameras or uses the full screen. This works from the update after this one.
+- The guide says what to do when a page looks wrong after an update, and that nothing is recorded while the computer sleeps.
 
 ## 1.1.0
 
