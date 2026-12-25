@@ -35,7 +35,7 @@ const lasted = computed(() => {
 
 <template>
   <li class="alert">
-    <label v-if="check" class="check box"><input type="checkbox" :checked="alert.checked" :disabled="busy" @change="$emit('check', $event.target.checked)"><span>{{ t('alert.check') }}<span class="unseen">: {{ title }} <bdi>{{ alert.name ?? cameras.map((c) => c.name).join(', ') }}</bdi></span></span></label>
+    <label v-if="check" class="check seen"><input type="checkbox" :checked="alert.checked" :disabled="busy" @change="$emit('check', $event.target.checked)"><span>{{ t('alert.check') }}<span class="unseen">: {{ title }} <bdi>{{ alert.name ?? cameras.map((c) => c.name).join(', ') }}</bdi></span></span></label>
     <div class="what">
       <StateMark :look="look" :text="title" />
       <p v-if="alert.name"><bdi>{{ alert.name }}</bdi></p>

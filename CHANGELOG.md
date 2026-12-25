@@ -1,5 +1,9 @@
 # Changelog
 
+## Next version
+
+- The check mark of an alert had a black background and its word was below it. It looks as before again.
+
 ## 1.1.0
 
 - A new screen, Live: 1, 4, 9, 16 or 1 large and 5 small boxes. Everybody arranges the cameras with mouse, finger or keyboard, and saves layouts under a name. The last one opens again by itself.

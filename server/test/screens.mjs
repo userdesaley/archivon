@@ -156,9 +156,11 @@ describe('administration in real browsers', () => {
       await t.test('alerts are counted in the menu, checked off, found again, and paused', async () => {
         await open('alerts');
         const count = "Number(document.querySelector('#menu .count')?.textContent ?? 0)";
-        const boxes = (n) => `[...document.querySelectorAll('section')].find((x) => x.querySelector('h2').textContent === '${n}')?.querySelectorAll('.alert .box input')`;
+        const boxes = (n) => `[...document.querySelectorAll('section')].find((x) => x.querySelector('h2').textContent === '${n}')?.querySelectorAll('.alert .seen input')`;
         await b.until('two alerts', `${boxes('Open or not checked yet')}?.length === 2 && ${count} === 2`);
         assert.equal(await b.evaluate("window.hacked === undefined && document.querySelectorAll('main img').length === 0"), true);
+        // The boxes of live view are black. Their style must not reach the check mark of an alert.
+        assert.equal(await b.evaluate("getComputedStyle(document.querySelector('.alert .seen')).backgroundColor + getComputedStyle(document.querySelector('.alert .seen')).flexDirection"), 'rgba(0, 0, 0, 0)row');
         await shows('50 cameras, 0 still in trouble');
         await b.evaluate(`${boxes('Open or not checked yet')}[1].click()`);
         await b.until('one left', `${boxes('Open or not checked yet')}.length === 1 && ${count} === 1`);
