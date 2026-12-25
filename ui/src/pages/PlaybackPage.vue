@@ -157,6 +157,9 @@ function key(e) {
   actions[e.key]();
 }
 
+/** Names change while this page is open. */
+async function renew() { try { cameras.value = (await get('api/cameras')).cameras; } catch { /* the list from before is still good */ } }
+
 onMounted(async () => {
   player = new Player(video.value, {
     time: (ms, id) => { at.value = ms; current.value = id; if (state.value.playing) remember(ms); },
@@ -185,7 +188,7 @@ onBeforeUnmount(() => { player?.close(); clearInterval(timer); document.removeEv
 <template>
   <h1 class="unseen">{{ t('page.playback') }}</h1>
   <form class="search card" role="search" @submit.prevent="submit">
-    <CameraPicker ref="picker" v-model="form.camera" :cameras="cameras" />
+    <CameraPicker ref="picker" v-model="form.camera" :cameras="cameras" @open="renew" />
     <label>{{ t('search.date') }}<input v-model="form.date" type="date" required></label>
     <label>{{ t('search.from') }}<input v-model="form.from" type="time" required></label>
     <label>{{ t('search.to') }}<input v-model="form.to" type="time" required></label>

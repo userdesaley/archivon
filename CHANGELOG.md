@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.4
+
+- Setup no longer gives up when the clock of the computer jumps during the installation, as on a virtual machine that corrects its time. When it does fail, the copy of the logs also says why.
+- Playback shows a new camera name at once, also on a page that is already open.
+- A removed camera is marked in the search of Playback, stands at the end of the list, and disappears when its last recording is gone.
+
 ## 1.1.3
 
 - The icon near the clock has no "Hide" any more, because it didn't come back until the next sign-in. Windows can put it behind the small arrow.

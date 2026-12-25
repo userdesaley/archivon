@@ -107,6 +107,7 @@
   "search.cameraHint": "Search by name",
   "search.noCamera": "No such camera",
   "search.noCameras": "There are no cameras to watch yet.",
+  "search.removed": "removed camera",
   "search.date": "Date",
   "search.from": "From",
   "search.to": "To",

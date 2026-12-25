@@ -5,6 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { Patience } from '../../shared/patience.js';
 
 const run = promisify(execFile);
 const SYSTEM = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
@@ -20,11 +21,14 @@ export function serviceSid(name) {
 /** Everything the installer does with Windows. The tests use another one that changes nothing on the computer. */
 export class Windows {
   async #run(file, args, options = {}) {
+    // Not the time limit of Node.js: after a sleep it would end the program at once.
+    const [patience, tooLong] = [new Patience(180_000), new AbortController()];
+    const timer = setInterval(() => { if (patience.over) tooLong.abort(); }, 1_000);
     try {
-      return (await run(file, args, { windowsHide: true, timeout: 180_000, maxBuffer: 1 << 22, ...options })).stdout;
+      return (await run(file, args, { windowsHide: true, signal: tooLong.signal, maxBuffer: 1 << 22, ...options })).stdout;
     } catch (e) {
       throw new Error(`${path.basename(file)} ${args[0] ?? ''}: ${(String(e.stdout ?? '') + String(e.stderr ?? '')).trim().slice(0, 400) || e.message}`, { cause: e });
-    }
+    } finally { clearInterval(timer); }
   }
 
   /** Values go through the environment, so nothing in them can become a command. */
@@ -97,11 +101,11 @@ export class Windows {
    * account, never by a name. Windows can hold it for a while after the service has ended, sometimes until a restart.
    */
   async deleteProfile(name, limitMs = 30_000) {
-    for (const end = Date.now() + limitMs; ;) {
+    for (const patience = new Patience(limitMs); ;) {
       try {
         await this.#powershell('Get-CimInstance Win32_UserProfile -Filter "SID=\'$env:A_SID\'" | Remove-CimInstance', { A_SID: serviceSid(name) });
         return;
-      } catch (e) { if (Date.now() > end) throw e; }
+      } catch (e) { if (patience.over) throw e; }
       await new Promise((resolve) => { setTimeout(resolve, 2_000); });
     }
   }
@@ -111,7 +115,7 @@ export class Windows {
   async stopService(name, limitMs = 150_000) {
     if (['stopped', null].includes(await this.serviceState(name))) return;
     await this.#run(exe('sc.exe'), ['stop', name]).catch((e) => { if (!/1062/.test(e.message)) throw e; });
-    for (const end = Date.now() + limitMs; Date.now() < end;) {
+    for (const patience = new Patience(limitMs); !patience.over;) {
       if (await this.serviceState(name) === 'stopped') return;
       await new Promise((resolve) => { setTimeout(resolve, 500); });
     }

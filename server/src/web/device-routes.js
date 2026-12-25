@@ -102,6 +102,8 @@ export function deviceRoutes(c, { change, read, versions }) {
       }, who, () => (secret ? [id] : [])));
       // The recorder may see the new list first. It then waits for the password, and never uses one for another computer.
       await secrets.change(secret === undefined ? {} : { [id]: secret }, saved.value.map((x) => x.id));
+      // The indexer does this too, but only later. A camera that is removed before that would keep its old name for ever.
+      await db.sources.updateOne({ _id: id }, { $set: { name: saved.value.find((x) => x.id === id).name } });
       await accounts.audit({ ...who, action: 'cameras-changed', detail: { camera: String(camera.name), cameraId: id } });
       return { id, version: saved.version };
     }),

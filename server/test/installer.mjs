@@ -186,6 +186,21 @@ describe('installer', { concurrency: 1 }, () => {
     });
   }
 
+  // Seen on a new virtual machine: Windows corrected its clock by 22 hours while Archivon was being installed.
+  for (const hours of [22, -22]) {
+    test(`the clock of the computer jumps by ${hours} hours during the start`, async (t) => {
+      const c = await create(t);
+      const real = Date.now;
+      cleanup(t, () => { Date.now = real; });
+      const start = c.windows.startService;
+      c.windows.startService = async function (name) { await start.call(this, name); setTimeout(() => { Date.now = () => real() + hours * 3_600_000; }, 100); };
+      assert.ok((await c.setup().install(c.answers)).version);
+      Date.now = real;
+      await c.addAdmin();
+      await c.version();
+    });
+  }
+
   test('installing, updating, going back, and removing', async (t) => {
     const c = await create(t);
     const { data, program, name } = c.answers;

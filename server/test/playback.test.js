@@ -130,6 +130,27 @@ describe('playback', { concurrency: 4 }, () => {
     assert.deepEqual(c.errors, []);
   });
 
+  test('a new name is there at once, and a removed camera stays only while it has recordings', async (t) => {
+    const [A, B] = ['00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000000b'];
+    const c = await create(t);
+    await c.db.sources.deleteMany({});
+    await c.db.sources.insertMany([{ _id: A, slug: 'gate', name: 'Gate', groups: [] }, { _id: B, slug: 'yard', name: 'Yard', groups: [] }]);
+    const file = path.join(c.dir, 'sources.json');
+    const entry = (id, name, port) => ({ id, slug: name === 'Yard' ? 'yard' : 'gate', name, protocol: 'udp-unicast', address: '127.0.0.1', port, groups: [] });
+    const list = async () => (await c.json('api/cameras')).cameras.sort((a, b) => a.id.localeCompare(b.id));
+    writeFileSync(file, JSON.stringify([entry(A, 'New name', 5001), entry(B, 'Yard', 5002)]));
+    assert.deepEqual(await list(), [{ id: A, name: 'New name' }, { id: B, name: 'Yard' }]);
+    writeFileSync(file, JSON.stringify([entry(A, 'New name', 5001)]));
+    assert.deepEqual(await list(), [{ id: A, name: 'New name' }], 'nothing was recorded, so nothing can be searched');
+    const b = await c.put(1, { sourceId: B });
+    assert.deepEqual(await list(), [{ id: A, name: 'New name' }, { id: B, name: 'Yard', removed: true }]);
+    assert.equal((await c.get(`api/segment/${b.id}.ts`)).status, 200, 'its recordings can still be watched');
+    await c.db.recordings.updateMany({ sourceId: B }, { $set: { state: 'deleted' } });
+    assert.deepEqual(await list(), [{ id: A, name: 'New name' }]);
+    writeFileSync(file, '{');
+    assert.deepEqual((await list()).length, 2, 'a list that can not be read removes nobody');
+  });
+
   test('a user sees only the cameras of the allowed groups, everywhere', async (t) => {
     const c = await create(t);
     const a = await c.put(0);

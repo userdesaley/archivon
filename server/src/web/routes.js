@@ -14,7 +14,7 @@ const body = (req, res) => new Promise((resolve, reject) => { json(req, res, (e)
 /** All addresses with data. `access` is 'public', 'signed-in', or the permission that is needed. */
 export function routes(c) {
   const live = liveStatus(c);
-  const recordings = new Recordings(c.db);
+  const recordings = new Recordings(c.db, c.documents);
   const files = new Files({
     db: c.db, config: c.config, timing: c.fileTiming,
     locationStates: () => new Map((c.getState().reports.storage?.locations ?? []).map((l) => [l.id, l.state])),

@@ -310,6 +310,31 @@ describe('administration in real browsers', () => {
         const bad = b.problems().filter((p) => !/401|400|409|favicon/.test(p));
         assert.deepEqual(bad, []);
       });
+
+      await t.test('the search knows a new name at once, also on an open page, and marks a removed camera', async () => {
+        await open('playback');
+        const api = (address, body) => b.evaluate(`fetch(${q(address)}, ${body ? `{ method: 'POST', headers: { 'x-archivon': '1', 'content-type': 'application/json' }, body: ${q(JSON.stringify(body))} }` : '{}'}).then((r) => r.json())`);
+        const listed = "[...document.querySelectorAll('#camera-list li')].map((x) => x.innerText.trim())";
+        // Events, because a window in the background gets no focus.
+        const ask = () => b.evaluate("(() => { const i = document.querySelector('#camera'); i.dispatchEvent(new Event('blur')); i.click(); })()");
+        await ask();
+        await b.until('the old name', `${listed}.includes('Yard')`);
+        const { version, cameras } = await api('api/sources');
+        const { status: _, ...yard } = cameras.find((x) => x.name === 'Yard');
+        void _;
+        const renamed = await api('api/sources/save', { version, camera: { ...yard, name: 'Garden' } });
+        assert.ok(renamed.version, JSON.stringify(renamed));
+        await ask();
+        await b.until('the new name', `${listed}.includes('Garden') && !${listed}.includes('Yard')`, 3_000);
+        await fill('#camera', 'gard');
+        assert.deepEqual(await b.evaluate(listed), ['Garden']);
+        await b.evaluate("document.querySelector('#camera-list li').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))");
+        assert.equal(await b.evaluate("document.querySelector('#camera').value"), 'Garden');
+        // Its open file is closed and entered now, so it has recordings.
+        await api('api/sources/remove', { id: yard.id, version: renamed.version });
+        await waitFor('the mark', async () => { await ask(); await new Promise((resolve) => { setTimeout(resolve, 400); }); return (await b.evaluate(listed)).at(-1) === 'Garden · removed camera'; }, 30_000).catch(async (x) => { throw new Error(`${x.message}; the list: ${await b.evaluate(listed)}`); });
+        if (process.env.PICTURE) await b.picture(process.env.PICTURE);
+      });
     });
   }
 });

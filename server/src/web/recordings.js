@@ -26,14 +26,26 @@ function withoutDoubles(entries) {
 
 /** Finds recordings for a user. A camera outside the user's groups is treated like one that does not exist. */
 export class Recordings {
-  #db;
+  #db; #documents;
 
-  constructor(db) { this.#db = db; }
+  constructor(db, documents = null) { this.#db = db; this.#documents = documents; }
 
-  /** Every camera that was ever recorded and that this user may see. */
+  /**
+   * The cameras whose recordings this user may search. The database learns a new name a little later, so names come from
+   * the list itself. A camera that was removed stays, marked, for as long as it has recordings.
+   */
   async cameras(user) {
-    const all = await this.#db.sources.find().toArray();
-    return all.filter((s) => maySee(user.groups, s.groups)).map((s) => ({ id: s._id, name: s.name }));
+    const seen = (await this.#db.sources.find().toArray()).filter((s) => maySee(user.groups, s.groups));
+    const list = await this.#documents?.read('cameras');
+    // Without a list that can be read, nothing is known about removed ones.
+    if (!list || list.broken || list.version === 'none') return seen.map((s) => ({ id: s._id, name: s.name }));
+    const names = new Map(list.value.map((x) => [x.id, x.name]));
+    const found = await Promise.all(seen.map(async (s) => {
+      if (names.has(s._id)) return { id: s._id, name: names.get(s._id) };
+      const one = await this.#db.recordings.findOne({ sourceId: s._id, state: { $in: ['indexed', 'stored'] } }, { projection: { _id: 1 }, sort: { startUtc: -1 } });
+      return one && { id: s._id, name: s.name, removed: true };
+    }));
+    return found.filter(Boolean);
   }
 
   /** {id, name}, or null */

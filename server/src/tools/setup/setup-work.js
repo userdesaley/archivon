@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
-import { copyFile, cp, mkdir, readdir, readFile, rename, rm, rmdir, stat } from 'node:fs/promises';
+import { copyFile, cp, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +12,7 @@ import { AccountError, Accounts, checkNewUser } from '../../shared/accounts.js';
 import { parseConfig } from '../../shared/config.js';
 import { Database } from '../../shared/database.js';
 import { ownUri } from '../../shared/own-database.js';
+import { Patience } from '../../shared/patience.js';
 import { writeWhole } from '../../shared/write-whole.js';
 import { MARKER } from '../../mover/place.js';
 import { getMongodb, MONGODB } from './get-mongodb.js';
@@ -232,7 +233,7 @@ export class Setup {
       return result;
     } catch (e) {
       this.#say('It failed. What was done is taken back …');
-      const why = await this.#lastErrors(a.data, begin);
+      const why = await this.#lastErrors(a.data, begin, e.message);
       const left = [];
       for (const back of undo.reverse()) { try { await back(); } catch (x) { left.push(x.message); } }
       throw Object.assign(new SetupError(`Archivon was not installed: ${e.message}${why}${left.length ? `\nThis could not be taken back: ${left.join('; ')}` : '\nEverything is as it was before.'}`), { cause: e });
@@ -252,7 +253,7 @@ export class Setup {
     const authority = path.join(program, 'for other computers', 'archivon-authority.crt');
     await mkdir(path.dirname(authority), { recursive: true });
     let ca = null;
-    for (const end = Date.now() + 20_000; !ca && Date.now() < end; await wait(300)) ca = await readFile(path.join(data, 'certificate', 'authority.crt'), 'utf8').catch(() => null);
+    for (const patience = new Patience(20_000); !ca && !patience.over; await wait(300)) ca = await readFile(path.join(data, 'certificate', 'authority.crt'), 'utf8').catch(() => null);
     if (!ca) throw new Error('the certificate was not made, see the log of the web server');
     await writeWhole(authority, ca);
     const status = await new Promise((resolve) => {
@@ -264,7 +265,7 @@ export class Setup {
   }
 
   /** What Archivon wrote last about errors, and a copy of its logs, because taking back may delete them. Never throws. */
-  async #lastErrors(data, since) {
+  async #lastErrors(data, since, reason) {
     try {
       const logs = path.join(data, 'logs');
       const errors = [];
@@ -281,6 +282,7 @@ export class Setup {
       if (!(await readdir(logs)).length) return '';
       const copy = path.join(this.#logCopies, `archivon-logs-${new Date().toISOString().slice(0, 19).replace(/[-:]/g, '')}`);
       await cp(logs, copy, { recursive: true });
+      await writeFile(path.join(copy, 'setup.log'), `${new Date().toISOString()} ${reason}\n`);
       const last = [...new Set(errors.filter((x) => x.at >= since).sort((x, y) => x.at - y.at).map((x) => x.text.slice(0, 300)))].slice(-5);
       return `${last.length ? `\nThe last errors were:\n  ${last.join('\n  ')}` : ''}\nA copy of the logs is in ${copy}`;
     } catch { return ''; }
@@ -294,16 +296,18 @@ export class Setup {
 
   /** Good means: this version, with its database, all parts running, and none of them started again for a while. */
   async #waitUntilSteady({ data }, version, steadyMs = this.#times.steadyMs) {
-    const end = Date.now() + this.#times.startMs;
+    const patience = new Patience(this.#times.startMs);
     let good = null;
     let last = null;
-    while (Date.now() < end) {
+    let noted = null;                                             // since when its note has not changed
+    while (!patience.over) {
       const s = await readJson(path.join(data, 'state', 'running.json')).catch(() => null);
       last = s?.version === version ? s : null;
       const restarts = last?.parts.reduce((n, p) => n + p.restarts, 0);
-      if (last && last.database && Date.now() - last.at < 60_000 && last.parts.every((p) => p.state === 'running')) {
-        if (good?.restarts !== restarts) good = { restarts, at: Date.now() };
-        if (Date.now() - good.at >= steadyMs) return;
+      if (last && last.at !== noted?.at) noted = { at: last.at, old: new Patience(60_000) };
+      if (last && last.database && !noted.old.over && last.parts.every((p) => p.state === 'running')) {
+        if (good?.restarts !== restarts) good = { restarts, watched: new Patience(steadyMs) };
+        if (good.watched.over) return;
       } else good = null;
       await wait(this.#times.lookMs);
     }
@@ -344,7 +348,7 @@ export class Setup {
       this.#say('Starting Archivon …');
       await this.#windows.stopService(name);
       await this.#start(installed);
-      try { await this.#waitUntilSteady(installed, from, 0); } catch (e) { throw new SetupError(`Archivon ${from} was stopped and could not be started for the backup, so nothing was changed: ${e.message}${await this.#lastErrors(installed.data, 0)}`); }
+      try { await this.#waitUntilSteady(installed, from, 0); } catch (e) { throw new SetupError(`Archivon ${from} was stopped and could not be started for the backup, so nothing was changed: ${e.message}${await this.#lastErrors(installed.data, 0, e.message)}`); }
     }
     this.#say('Making a backup …');
     await backup(installed);
@@ -366,7 +370,7 @@ export class Setup {
       for (const v of await readdir(path.join(program, 'versions'))) if (v !== to && !earlier.includes(v)) await rm(path.join(program, 'versions', v), { recursive: true, force: true }).catch(() => {});
       return { from, to, stoppedMs };
     } catch (e) {
-      const why = await this.#lastErrors(installed.data, begin);
+      const why = await this.#lastErrors(installed.data, begin, e.message);
       this.#say(`Version ${to} does not run well: ${e.message}${why}\nGoing back to ${from} …`);
       await this.#goBack(program, installed, from);
       throw Object.assign(new SetupError(`The update to ${to} failed, and version ${from} runs again.\n${e.message}${why}`), { cause: e });
