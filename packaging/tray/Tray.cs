@@ -1,7 +1,8 @@
 // The small icon near the clock. It shows whether the Archivon service runs, and opens Archivon in the browser.
 // It is a program of its own, because a Windows service can't show anything. It records nothing and needs no rights.
-// Closing it doesn't stop the recording.
-// Built by scripts/build-release.mjs with the compiler that every Windows has: ArchivonTray.exe <url> <service> <he|en>
+// It has no "exit": Windows itself can put an icon behind the small arrow. If it ended anyway, the Start menu brings it back.
+// Built by scripts/build-release.mjs with the compiler that every Windows has: ArchivonTray.exe <url> <service> <he|en> [open]
+// With "open", as from the Start menu, it opens the browser too.
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -33,6 +34,7 @@ static class Tray
         Uri u;
         if (args.Length < 3 || !Uri.TryCreate(args[0], UriKind.Absolute, out u) || !u.IsLoopback || u.Scheme != "http") return;
         url = u.AbsoluteUri; service = args[1]; hebrew = args[2] == "he";
+        if (args.Length > 3 && args[3] == "open") Open();
         bool first;
         using (new Mutex(true, "Local\\" + service + "-tray", out first))
         {
@@ -47,10 +49,9 @@ static class Tray
             state = new ToolStripMenuItem(""); state.Enabled = false;
             start = new ToolStripMenuItem(T("הפעלת ההקלטה", "Start recording"), null, delegate { Start(); });
             ToolStripMenuItem network = new ToolStripMenuItem(T("גישה ממחשבים אחרים …", "Access from other computers …"), null, delegate { Network(); });
-            ToolStripMenuItem exit = new ToolStripMenuItem(T("הסתרת הסמל (ההקלטה ממשיכה)", "Hide this icon (recording goes on)"), null, delegate { Application.Exit(); });
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.RightToLeft = hebrew ? RightToLeft.Yes : RightToLeft.No;
-            menu.Items.AddRange(new ToolStripItem[] { open, state, start, network, new ToolStripSeparator(), exit });
+            menu.Items.AddRange(new ToolStripItem[] { open, state, start, network });
             menu.Opening += delegate { Look(); };
 
             icon = new NotifyIcon();

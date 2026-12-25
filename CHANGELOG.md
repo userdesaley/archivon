@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.3
+
+- The icon near the clock has no "Hide" any more, because it didn't come back until the next sign-in. Windows can put it behind the small arrow.
+- Opening Archivon from the Start menu also brings the icon back if it is gone.
+
 ## 1.1.2
 
 - Archivon can be installed again after it was removed together with its settings. Setup refused because of the backups that stay. They stay in place, and an installation that fails doesn't touch them.

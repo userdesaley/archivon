@@ -6,7 +6,7 @@
 2. Choose the language, the folder for recordings, and who may open Archivon, and make the administrator account.
 3. Click "Install". Archivon then opens in the browser, at `http://127.0.0.1:8480/`.
 
-A small icon near the clock shows whether it runs: blue is good, grey is stopped. Windows may keep it behind the small arrow; drag it out if you want to see it always. Hiding the icon doesn't stop the recording.
+A small icon near the clock shows whether it runs: blue is good, grey is stopped. Windows may keep it behind the small arrow; drag it out if you want to see it always, or behind the arrow if it is in the way. If the icon is gone, open Archivon from the Start menu, and it comes back. The recording doesn't depend on it.
 
 Nothing else has to be installed. FFmpeg is included. MongoDB, the database, is downloaded from its makers during the installation, about 30 MB.
 

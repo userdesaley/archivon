@@ -51,8 +51,13 @@ Source: "{#Network}"; DestDir: "{app}"; DestName: "{code:NetworkExe}"; Flags: ig
 ; The icon near the clock, for everybody who signs in to this computer.
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{code:AppId}"; ValueData: """{app}\{code:TrayExe}"" {code:TrayArgs}"; Flags: uninsdeletevalue
 
+[InstallDelete]
+; Until 1.1.2 the entry in the Start menu was a link to the page.
+Type: files; Name: "{autoprograms}\{code:Title}.url"
+
 [Icons]
-Name: "{autoprograms}\{code:Title}"; Filename: "{code:Url}"; IconFilename: "{app}\{code:TrayExe}"
+; Opens the page, and brings the icon near the clock back if it is gone.
+Name: "{autoprograms}\{code:Title}"; Filename: "{app}\{code:TrayExe}"; Parameters: "{code:TrayArgs} open"
 Name: "{autoprograms}\{code:NetworkTitle}"; Filename: "{app}\{code:NetworkExe}"; Parameters: "{language}"
 
 [Run]
