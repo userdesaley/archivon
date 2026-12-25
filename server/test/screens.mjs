@@ -266,6 +266,34 @@ describe('administration in real browsers', () => {
         assert.equal(await b.evaluate("document.activeElement === document.querySelector('main button')"), true);
       });
 
+      await t.test('an open page loads itself again after an update, but not while something could be lost', async () => {
+        // The server seems to offer another version. After loading again, the page sees the real one.
+        const update = (version) => b.evaluate(`(() => { window.old = true; window.asked = 0; const real = window.fetch; window.fetch = async (url, o) => { if (String(url).includes('api/')) return real(url, o); window.asked += 1; return new Response('<script type="module" crossorigin src="./assets/index-${version}.js"></script>'); }; document.dispatchEvent(new Event('visibilitychange')); })()`);
+        const asked = () => b.until('the question', 'window.asked > 0').then(() => new Promise((resolve) => { setTimeout(resolve, 500); }));
+        const fresh = (what) => b.until(what, "window.old === undefined && !!document.querySelector('main h1, main .search')");
+        const still = () => b.evaluate('window.old === true');
+        await open('overview');
+        await b.evaluate("(window.old = true, document.dispatchEvent(new Event('visibilitychange')), 1)");
+        await new Promise((resolve) => { setTimeout(resolve, 1_000); });
+        assert.equal(await still(), true, 'the same version');
+        await update(`${tag}1`); await fresh('the overview again');
+        await update(`${tag}1`); await asked();
+        assert.equal(await still(), true, 'only once for each version');
+        await open('settings'); await b.until('the form', "!!document.querySelector('main input')");
+        await b.evaluate("document.querySelector('main input').dispatchEvent(new Event('input', { bubbles: true }))");
+        await update(`${tag}2`); await asked();
+        assert.equal(await still(), true, 'typed text stays');
+        await b.evaluate("document.querySelector('nav a[href$=playback]').click()");
+        await fresh('the new version with the next screen');
+        assert.equal(await b.evaluate('location.pathname'), '/playback');
+        await update(`${tag}3`); await asked();
+        assert.equal(await still(), true, 'a recording is not interrupted');
+        await open('users'); await press('Add user'); await b.until('the window', "!!document.querySelector('dialog[open]')");
+        await update(`${tag}4`); await asked();
+        assert.equal(await still(), true, 'an open window stays');
+        await b.key('Escape'); await closed();
+      });
+
       await t.test('every page fits, in both languages, and no text is missing', async () => {
         for (const width of b.size ? [1360, 390] : [1360]) {
           if (b.size) await b.size(width, 900);

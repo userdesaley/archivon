@@ -1,8 +1,9 @@
 # Changelog
 
-## Next version
+## 1.1.1
 
 - The check mark of an alert had a black background and its word was below it. It looks as before again.
+- An open page notices an update of Archivon and loads itself again, but not while somebody types, plays a recording, arranges cameras or uses the full screen. This works from the update after this one.
 
 ## 1.1.0
 
