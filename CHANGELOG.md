@@ -4,6 +4,7 @@
 
 - Archivon can be installed again after it was removed together with its settings. Setup refused because of the backups that stay. They stay in place, and an installation that fails doesn't touch them.
 - When files of somebody else are in the data folder, Setup names them.
+- Removing Archivon can now delete all of its folders, also the backups and the working folder. It asks first. Recordings and storage folders always stay, and recordings that still wait are moved into a storage folder.
 
 ## 1.1.1
 

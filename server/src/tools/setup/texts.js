@@ -21,6 +21,7 @@ const HEBREW = [
   [/^Stopping Archivon …$/, 'עוצר את ארכיבון …'],
   [/^Removing the service …$/, 'מסיר את השירות …'],
   [/^Removing the program …$/, 'מסיר את התוכנה …'],
+  [/^Removing the working folder and the backups …$/, 'מסיר את תיקיית העבודה ואת הגיבויים …'],
   [/^Removing settings, database and logs …$/, 'מסיר הגדרות, מסד נתונים ויומנים …'],
   [/^Everything is as it was before\.$/, 'המחשב חזר למצב שהיה לפני ההתקנה.'],
   [/^Version (\S+) is installed already\.$/, 'גרסה $1 כבר מותקנת.'],

@@ -16,7 +16,7 @@ Nothing else has to be installed. FFmpeg is included. MongoDB, the database, is 
 
 **Update:** open the newer Setup file. It makes a backup, changes over, and returns to the old version by itself when something is wrong.
 
-**Remove:** in the Windows list of apps. Recordings always stay. It asks whether settings and users should go too.
+**Remove:** in the Windows list of apps. Recordings always stay. It asks whether everything else should go too: settings, users, database, logs and backups.
 
 ### Compare the fingerprint
 
@@ -93,7 +93,7 @@ The way with `install.ps1 account` still works, for organisations that want the 
 
 ## Installing again
 
-**To keep everything,** answer "No" when the removal asks about settings and users. The next installation then takes up the settings, users, storage folders and the list of recordings.
+**To keep everything,** answer "No" when the removal asks whether to delete the other folders. The next installation then takes up the settings, users, storage folders and the list of recordings.
 
 **After a completely new installation,** add the storage folder again on the Storage screen. If it says that the folder has the mark of another installation, press **Use this folder**. Archivon keeps a small file, `.nvr-location`, in each storage folder, so that two of them never record into the same one. Confirm only when no other Archivon uses the folder. No recording is deleted or changed.
 
@@ -114,4 +114,6 @@ Scanners that check every new file slow recording down and can hold files. Ask w
 powershell -ExecutionPolicy Bypass -File .\install.ps1 remove
 ```
 
-This removes the service, the firewall rule and the program. Settings, users and the database stay unless you choose otherwise. **Recordings, the working folder and backups always stay.**
+This removes the service, the firewall rule and the program. Then it asks about the rest: settings, users, database, logs, backups and the working folder. If you agree, all of it is deleted and can't be brought back. To keep a backup, copy it somewhere else first.
+
+**Recordings and storage folders always stay.** Recordings that were not stored yet, perhaps because a network folder was away, are first moved into a storage folder on this computer, into a folder called `not sorted …`. If there is none, they stay in the working folder, and the removal says so. Files that are not from Archivon are never deleted.

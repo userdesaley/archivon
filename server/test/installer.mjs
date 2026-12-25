@@ -252,7 +252,7 @@ describe('installer', { concurrency: 1 }, () => {
     // Removing everything: the recordings, backups and files of others stay.
     writeFileSync(path.join(data, 'not from Archivon.txt'), 'x');
     const all = await c.setup().remove(program, { alsoData: true });
-    assert.deepEqual(readdirSync(data).sort(), ['not from Archivon.txt', 'work']);
+    assert.deepEqual(readdirSync(data).sort(), ['not from Archivon.txt']);
     assert.ok(all.stays.includes(data) && existsSync(path.join(c.answers.backupDir, 'mine.txt')));
   });
 
@@ -306,12 +306,21 @@ describe('installer', { concurrency: 1 }, () => {
     const marker = path.join(recordings, '.nvr-location');
     assert.ok(existsSync(marker), 'with its settings, the folder stays its own');
     writeFileSync(path.join(recordings, 'a recording.ts'), 'x');
-    assert.equal((await ask('remove', { alsoData: true })).word, 'good');
+    // A recording that waits, an empty one, a backup, and files of somebody else.
+    await c.windows.stopService(c.answers.name);
+    const write = (...f) => { mkdirSync(path.dirname(path.join(data, ...f)), { recursive: true }); writeFileSync(path.join(data, ...f), f.at(-1) === 'empty.ts' ? '' : 'waits'); };
+    write('work', 'gate', 'run', 'waits.ts'); write('work', 'gate', 'run', 'empty.ts'); write('work', 'other', 'notes.txt');
+    write('backups', 'archivon-backup-20260101T010000', 'app.json');
+    const cleared = await ask('remove', { alsoData: true });
+    assert.equal(cleared.word, 'good', cleared.text);
+    assert.deepEqual(readdirSync(data, { recursive: true }).sort(), ['work', path.join('work', 'other'), path.join('work', 'other', 'notes.txt')], 'only what is not from Archivon');
+    const moved = readdirSync(recordings).find((n) => n.startsWith('not sorted '));
+    assert.equal(readFileSync(path.join(recordings, moved, 'gate', 'run', 'waits.ts'), 'utf8'), 'waits');
     assert.deepEqual([existsSync(marker), existsSync(path.join(recordings, 'a recording.ts'))], [false, true]);
 
-    // Backups and the working folder stay. They must not be in the way of a new installation, and one that fails must not touch them.
+    // Before 1.1.2, backups and the working folder stayed. They must not be in the way of a new installation, and one that fails must not touch them.
     const kept = path.join(data, 'backups', 'kept.txt');
-    writeFileSync(kept, 'x');
+    write('backups', 'kept.txt');
     assert.deepEqual(readdirSync(data).sort(), ['backups', 'work']);
     const make = c.windows.createService;
     c.windows.createService = async () => { throw new Error('made-up trouble'); };
@@ -322,6 +331,9 @@ describe('installer', { concurrency: 1 }, () => {
     assert.equal(fresh.word, 'good', fresh.text);
     assert.ok(existsSync(kept));
     await signIn(c.url, { username: 'dana', password });
+    rmSync(path.join(data, 'work', 'other'), { recursive: true }); rmSync(kept);
+    assert.equal((await ask('remove', { alsoData: true })).word, 'good');
+    assert.deepEqual([existsSync(data), existsSync(program), existsSync(path.join(recordings, 'a recording.ts'))], [false, false, true], 'nothing but recordings is left');
   });
 
   test('other computers are let in and kept out afterwards, and a mistake changes nothing', async (t) => {

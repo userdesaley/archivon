@@ -160,7 +160,7 @@ async function main() {
     const k = keyboard();
     const yes = await ask(k, 'This removes the service and the program. Recordings stay. Type "remove" and Enter to go on');
     if (yes !== 'remove') { k.close(); console.log('Nothing was changed.'); return; }
-    const data = await ask(k, 'Remove the settings, users and the database too? They can not be brought back without a backup. Type "everything" for yes');
+    const data = await ask(k, 'Remove everything else too: settings, users, database, logs and backups? They can not be brought back. Type "everything" for yes');
     k.close();
     const { stays } = await setup.remove(program, { alsoData: data === 'everything' });
     console.log(`Removed.${stays.length ? ` These folders stay:\n  ${stays.join('\n  ')}` : ''}`);

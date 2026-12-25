@@ -461,7 +461,42 @@ export class Setup {
     }))]);
   }
 
-  /** Removes service, firewall rule and program. `alsoData`: settings, database and logs too. Recordings always stay. */
+  /**
+   * Empties the working folder. Recordings that wait there, perhaps because a storage folder was away, are moved into a
+   * storage folder on this computer first. What is no recording and not empty stays, because it is not Archivon's.
+   */
+  async #clearWork(workDir, roots) {
+    if (!existsSync(workDir)) return;
+    const all = async () => (await readdir(workDir, { recursive: true, withFileTypes: true })).map((f) => ({ f, file: path.join(f.parentPath, f.name) }));
+    const target = roots.find((r) => existsSync(r));
+    const into = target && path.join(target, `not sorted ${new Date().toISOString().slice(0, 19).replace(/[-:]/g, '')}`);
+    for (const { f, file } of await all()) {
+      if (!f.isFile() || !/\.(?:ts|mp4)$/i.test(f.name)) continue;
+      const { size } = await stat(file);
+      if (!size) { await rm(file); continue; }
+      if (!into) continue;
+      const to = path.join(into, path.relative(workDir, file));
+      await mkdir(path.dirname(to), { recursive: true });
+      try { await rename(file, to); } catch (e) {
+        if (e.code !== 'EXDEV') throw e;
+        await copyFile(file, to);                                  // another disk
+        if ((await stat(to)).size !== size) throw new SetupError(`A recording could not be copied: ${file}`);
+        await rm(file);
+      }
+    }
+    // The deepest first. A folder with something in it stays.
+    for (const { file } of (await all()).filter(({ f }) => f.isDirectory()).sort((a, b) => b.file.length - a.file.length)) await rmdir(file).catch(() => {});
+    await rmdir(workDir).catch(() => {});
+  }
+
+  /** Removes the backups that Archivon made, and their folder when nothing else is in it. */
+  async #clearBackups(dir) {
+    if (!existsSync(dir)) return;
+    for (const n of await readdir(dir)) if (BACKUP.test(n)) await rm(path.join(dir, n), { recursive: true, force: true });
+    await rmdir(dir).catch(() => {});
+  }
+
+  /** Removes service, firewall rule and program. `alsoData`: everything else that Archivon made, too. Recordings always stay. */
   async remove(program, { alsoData = false } = {}) {
     const i = await this.#installed(program);
     if (isInside(this.#source, program)) throw new SetupError('The installer can not remove itself. Start it with install.ps1.');
@@ -475,7 +510,16 @@ export class Setup {
     if (i.firewall) await this.#windows.closeFirewall(i.name);
     await this.#forget(i.name);
     const stays = [];
+    let now = [];
     if (alsoData) {
+      // Both folders can be others now than on the day of the installation.
+      const config = await readJson(path.join(i.data, 'app.json')).catch(() => null);
+      const list = await readJson(path.join(i.data, 'locations.json')).catch(() => null);
+      const roots = [...(Array.isArray(list) ? list.filter((l) => !l.readOnly).sort((a, b) => Number(b.default === true) - Number(a.default === true)).map((l) => String(l.root)) : []), i.recordings].filter((r) => r && !/^[\\/]{2}/.test(r));
+      now = [config?.recorder?.workDir, config?.backup?.dir].filter(Boolean).map((x) => path.resolve(i.data, x));
+      this.#say('Removing the working folder and the backups …');
+      for (const d of new Set([i.workDir, config?.recorder?.workDir].filter(Boolean).map((x) => path.resolve(i.data, x)))) await this.#clearWork(d, roots).catch((e) => this.#say(`Recordings wait in ${d} and stay there: ${e.message}`));
+      for (const d of new Set([i.backupDir, config?.backup?.dir].filter(Boolean).map((x) => path.resolve(i.data, x)))) await this.#clearBackups(d).catch((e) => this.#say(`Backups stay in ${d}: ${e.message}`));
       await this.#unmark(i.data);
       this.#say('Removing settings, database and logs …');
       for (const n of await readdir(i.data)) {
@@ -483,7 +527,7 @@ export class Setup {
       }
       if (!(await readdir(i.data)).length) await rm(i.data, { recursive: true }); else stays.push(i.data);
     } else stays.push(i.data);
-    for (const d of [i.workDir, i.backupDir, i.recordings]) if (d && existsSync(d) && !stays.includes(d)) stays.push(d);
+    for (const d of [i.workDir, i.backupDir, i.recordings, ...now]) if (d && existsSync(d) && !stays.includes(d)) stays.push(d);
     this.#say('Removing the program …');
     for (const n of PROGRAM) await rm(path.join(program, n), { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
     // A window that is open in this folder holds it.
@@ -495,10 +539,12 @@ export class Setup {
 /** What the installer makes in the program folder. installed.json goes last, so that a broken off removal can be repeated. */
 const PROGRAM = ['versions', 'mongodb', 'service', 'for other computers', 'change.json', 'installed.json'];
 
-/** What Archivon itself makes in its data folder. The working folder and backups are not here, so they are never removed. */
+const BACKUP = /^archivon-backup-\d{8}T\d{6}(?:\.part)?$/;
+
+/** What Archivon itself makes in its data folder. The working folder and backups have rules of their own. */
 const DATA = new Set(['app.json', 'settings.json', 'sources.json', 'locations.json', 'alerts.json', 'deletion.json', 'secrets.json', 'folder-secrets.json', 'branding', 'certificate', 'database', 'logs', 'state', 'reports']);
 
-/** What stays in the data folder when Archivon is removed with its settings. A new installation goes on beside it. */
+/** What may stay in the data folder when Archivon is removed with its settings. A new installation goes on beside it. */
 const STAYS = new Set(['work', 'backups']);
 
 export function isInside(a, b) { const r = path.relative(path.resolve(b), path.resolve(a)); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); }
