@@ -165,7 +165,7 @@ describe('the Live screen in Chrome', { skip: installed('Chrome') ? false : 'not
     c.cameras[4] = { ...before[4], state: 'degraded' };
     c.cameras[5] = { ...before[5], state: 'paused', run: null, lastDataMs: null };
     const box = (i) => c.b.evaluate(`document.querySelector('[data-camera="${id(i)}"]').innerText`);
-    await waitFor('the marks', async () => /Offline[^]*stopped at \d\d:\d\d:\d\d/.test(await box(3)) && (await box(4)).includes('Degraded') && (await box(5)).includes('Paused'), 15_000).catch(async (e) => { throw new Error(q([await box(3), await box(4), await box(5)]), { cause: e }); });
+    await waitFor('the marks', async () => /Offline[^]*stopped at \d\d:\d\d:\d\d/.test(await box(3)) && (await box(4)).includes('Degraded') && (await box(5)).includes('Paused') && (await page()).live.join() === id(4), 15_000).catch(async (e) => { throw new Error(q([await box(3), await box(4), await box(5)]), { cause: e }); });
     assert.deepEqual((await page()).live, [id(4)]);
     await shot('live-offline');
     // Whoever comes only now has no picture at all.
