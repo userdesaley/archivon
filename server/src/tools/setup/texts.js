@@ -40,6 +40,7 @@ const HEBREW = [
   [/^Only ([\d.]+) GB are free for (.*)\. At least 5 GB are needed\.$/, 'רק $1 GB פנויים עבור $2. נדרשים לפחות 5 GB.'],
   [/^This folder can not be used: (.*)$/, 'לא ניתן להשתמש בתיקייה: $1'],
   [/^The folder (.*) has something else in it\.$/, 'בתיקייה $1 יש קבצים אחרים.'],
+  [/^The folder (.*) has something else in it: (.*)$/, 'בתיקייה $1 יש קבצים אחרים: $2'],
   [/^There is already a service called "(.*)"\. .*$/, 'כבר קיים שירות בשם "$1".'],
   [/^64-bit Windows 10.*$/, 'נדרש Windows 10 או Windows Server 2016 ומעלה, בגרסת 64 סיביות.'],
   [/^\.NET Framework 4\.6\.1 or later is needed\. .*$/, 'נדרש ‎.NET Framework 4.6.1 ומעלה. ניתן להתקין אותו דרך Windows Update.'],

@@ -308,6 +308,20 @@ describe('installer', { concurrency: 1 }, () => {
     writeFileSync(path.join(recordings, 'a recording.ts'), 'x');
     assert.equal((await ask('remove', { alsoData: true })).word, 'good');
     assert.deepEqual([existsSync(marker), existsSync(path.join(recordings, 'a recording.ts'))], [false, true]);
+
+    // Backups and the working folder stay. They must not be in the way of a new installation, and one that fails must not touch them.
+    const kept = path.join(data, 'backups', 'kept.txt');
+    writeFileSync(kept, 'x');
+    assert.deepEqual(readdirSync(data).sort(), ['backups', 'work']);
+    const make = c.windows.createService;
+    c.windows.createService = async () => { throw new Error('made-up trouble'); };
+    const failed = await ask('install', given);
+    assert.deepEqual([failed.word, readdirSync(data).sort(), existsSync(kept)], ['failed', ['backups', 'work'], true], failed.text);
+    c.windows.createService = make;
+    const fresh = await ask('install', given);
+    assert.equal(fresh.word, 'good', fresh.text);
+    assert.ok(existsSync(kept));
+    await signIn(c.url, { username: 'dana', password });
   });
 
   test('other computers are let in and kept out afterwards, and a mistake changes nothing', async (t) => {

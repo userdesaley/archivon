@@ -108,7 +108,10 @@ export class Setup {
     }
     if (a.admin) try { checkNewUser(a.admin); } catch (e) { if (!(e instanceof AccountError)) throw e; problems.push(e.code === 'bad-username' ? 'The user name may have letters, digits and . _ @ - inside, up to 64 characters.' : 'The password needs at least 10 characters, and 72 bytes at most.'); }
     for (const [what, d] of [['The program', a.program], ['The data folder', a.data], ['The working folder', a.workDir], ['The folder for recordings', a.recordings ?? '']]) if (/^[\\/]{2}/.test(d)) problems.push(`${what} must be on this computer: ${d}`);
-    if (!existsSync(path.join(a.data, 'app.json'))) { if (!await isEmpty(a.data)) problems.push(`The folder ${a.data} has something else in it.`); } else notes.push(`${a.data} has the data of an earlier installation. It is used again, with its settings.`);
+    if (!existsSync(path.join(a.data, 'app.json'))) {
+      const others = (await readdir(a.data).catch(() => [])).filter((n) => !STAYS.has(n));
+      if (others.length) problems.push(`The folder ${a.data} has something else in it: ${others.slice(0, 5).join(', ')}`);
+    } else notes.push(`${a.data} has the data of an earlier installation. It is used again, with its settings.`);
     try { notes.push(`FFmpeg: ${(await findFfmpeg(a.ffmpegDir)).version}`); } catch (e) { problems.push(`FFmpeg can not be used: ${e.message}`); }
     if (a.fetchMongodb) notes.push(`MongoDB ${MONGODB.version} comes from ${new URL(MONGODB.url).host}`);
     else try {
@@ -180,7 +183,7 @@ export class Setup {
     const undo = [];
     const step = async (text, job, back) => { this.#say(text); if (back) undo.push(back); return job(); };
     const w = this.#windows;
-    const had = { program: existsSync(a.program), data: existsSync(a.data), settings: existsSync(path.join(a.data, 'app.json')) };
+    const had = { program: existsSync(a.program), data: existsSync(a.data), settings: existsSync(path.join(a.data, 'app.json')), names: await readdir(a.data).catch(() => []) };
     const outside = [...new Set([a.workDir, a.backupDir, a.recordings])].filter((d) => d && !isInside(d, a.data)).map((dir) => ({ dir, fresh: !existsSync(dir) }));
     const record = path.join(a.program, 'installed.json');
     const installed = { name: a.name, title: a.title, data: a.data, version, earlier: [], workDir: a.workDir, backupDir: a.backupDir, recordings: a.recordings ?? null, firewall: Boolean(a.firewall?.length) };
@@ -207,7 +210,7 @@ export class Setup {
       }, async () => {
         // Only what was not there before, and never a folder that has something of somebody else in it.
         if (!had.data) await rm(a.data, { recursive: true, force: true });
-        else if (!had.settings) for (const n of await readdir(a.data)) await rm(path.join(a.data, n), { recursive: true, force: true });   // it was empty
+        else if (!had.settings) for (const n of await readdir(a.data)) if (!had.names.includes(n)) await rm(path.join(a.data, n), { recursive: true, force: true });   // backups of an earlier installation stay
         for (const { dir, fresh } of outside) if (fresh) await rmdir(dir).catch(() => {});                                         // only when nothing is in it
       });
       const wrapper = await this.#point(a.program, a, version);
@@ -476,7 +479,7 @@ export class Setup {
       await this.#unmark(i.data);
       this.#say('Removing settings, database and logs …');
       for (const n of await readdir(i.data)) {
-        if (DATA.has(n) || /^before-restore-\d{8}T\d{6}$/.test(n)) await rm(path.join(i.data, n), { recursive: true, force: true });
+        if (DATA.has(n.replace(/\.new$/, '')) || /^before-restore-\d{8}T\d{6}$/.test(n)) await rm(path.join(i.data, n), { recursive: true, force: true });
       }
       if (!(await readdir(i.data)).length) await rm(i.data, { recursive: true }); else stays.push(i.data);
     } else stays.push(i.data);
@@ -494,6 +497,9 @@ const PROGRAM = ['versions', 'mongodb', 'service', 'for other computers', 'chang
 
 /** What Archivon itself makes in its data folder. The working folder and backups are not here, so they are never removed. */
 const DATA = new Set(['app.json', 'settings.json', 'sources.json', 'locations.json', 'alerts.json', 'deletion.json', 'secrets.json', 'folder-secrets.json', 'branding', 'certificate', 'database', 'logs', 'state', 'reports']);
+
+/** What stays in the data folder when Archivon is removed with its settings. A new installation goes on beside it. */
+const STAYS = new Set(['work', 'backups']);
 
 export function isInside(a, b) { const r = path.relative(path.resolve(b), path.resolve(a)); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); }
 

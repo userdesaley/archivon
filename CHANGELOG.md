@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.2
+
+- Archivon can be installed again after it was removed together with its settings. Setup refused because of the backups that stay. They stay in place, and an installation that fails doesn't touch them.
+- When files of somebody else are in the data folder, Setup names them.
+
 ## 1.1.1
 
 - The check mark of an alert had a black background and its word was below it. It looks as before again.
