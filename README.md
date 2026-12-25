@@ -8,6 +8,8 @@ Archivon records many camera streams around the clock, plays them back in the br
 
 > **You use Archivon at your own risk.** It comes without any warranty, and nobody is liable for missing recordings or any other damage. You are also responsible for what you record. By downloading, installing or using it you accept the [terms of use](TERMS.md) · [תנאי שימוש](TERMS.md#תנאי-שימוש).
 
+**See how it is used**, in a minute and a half: [video in English](../../releases/download/v1.1.4/Archivon-tour.mp4) · [סרטון בעברית](../../releases/download/v1.1.4/Archivon-tour-he.mp4) (2 MB each, without sound)
+
 ![Live: one large and five small cameras](docs/pictures/live.png)
 
 ![Playback: a recording with its timeline](docs/pictures/playback.png)
